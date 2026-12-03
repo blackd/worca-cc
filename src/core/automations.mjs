@@ -139,6 +139,8 @@ export function normalizeOptions(raw = {}) {
 //                of that group
 //   createLabels a mapped label the repository does not have yet is created, where the credential may (default on)
 export const LABEL_LIMITS = Object.freeze({ mapEntries: 50, groups: 10, label: 50, key: 60 });
+/** How often a triage round's label change is tried before it is given up (one try per tick). */
+export const LABEL_TRIES = 5;
 const cleanLabel = (v) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, LABEL_LIMITS.label);
 function normalizeLabelOptions(o) {
   const labelMap = {};
@@ -1131,7 +1133,7 @@ export function createAutomationRunner({ tick, intervalMs = 60_000, env = proces
  *   classify(ev)           → { kind: bug|feature|question|unclear, reason } (one cheap model call) | null
  *   host.addLabels({ projectDir, repo, number, labels }) → { ok }  (optional: the label after an AI triage, a triage round's)
  *   host.removeLabel({ projectDir, repo, number, label }) → { ok }  (optional: exclusive label groups)
- *   host.repoLabels({ projectDir, repo }) → { ok, labels: [name] }  (optional: without it a label is added as it is)
+ *   host.labelExists({ projectDir, repo, name }) → { ok, exists }  (optional: without it a label is added as it is)
  *   host.createLabel({ projectDir, repo, name }) → { ok }  (optional: a mapped label the repository lacks)
  *   issuePictures({ projectDir, repo, number, filter, ownLogins, issueTrusted }) → { files: [{ name, path, sha256, from }],
  *                          skipped: [{ from, why }], cleanup }  (optional: the pictures of the issue, if its author is
@@ -1271,7 +1273,7 @@ export function createAutomationEngine(deps = {}) {
     // the run as attached files (best effort: a run without them still starts, and its task says what was missing).
     let pics = null;
     if (ev.kind === 'issue' && deps.issuePictures) {
-      // Pictures only from where a run may come from: a trusted issue author (or the trigger label), trusted commenters, Worca.
+      // Pictures only from where a run may come from: a trusted issue author (or the trigger label), trusted commenters.
       try {
         pics = await deps.issuePictures({ projectDir: rule.projectDir, repo: ev.repo, number: ev.number, filter: rule.filter || {},
           ownLogins: await ownLogins(ev.repo), issueTrusted: !!trustOf(ev, rule.filter || {}) });
@@ -1669,9 +1671,12 @@ export function createAutomationEngine(deps = {}) {
     let note = '';
     if (event.phase !== 'labeled') {
       const res = await applyTriageLabels(rule, event, out.values);
+      // A label change that failed is tried again on the next ticks (`labels:<n>` counts them), at most LABEL_TRIES times.
+      const tries = Number(/^labels:(\d+)$/.exec(event.phase || '')?.[1] || 0) + 1;
+      if (res.failed.length && tries < LABEL_TRIES) { upd(event.id, { phase: `labels:${tries}` }); return getEvent(event.id); }
       note = [res.add.length ? `labels ${res.add.join(', ')}` : '', res.remove.length ? `removed ${res.remove.join(', ')}` : '',
-        res.unmapped.length ? `no label for ${res.unmapped.join(', ')}` : '', res.failed.length ? `could not change ${res.failed.join(', ')}` : '']
-        .filter(Boolean).join(' · ');
+        res.unmapped.length ? `no label for ${res.unmapped.join(', ')}` : '', res.absent.length ? `not in the repository ${res.absent.join(', ')}` : '',
+        res.failed.length ? `could not change ${res.failed.join(', ')}` : ''].filter(Boolean).join(' · ');
       event = upd(event.id, { phase: 'labeled' });
     }
     const next = upd(event.id, { status: 'done' });
@@ -1680,36 +1685,43 @@ export function createAutomationEngine(deps = {}) {
     return next;
   }
 
-  /** The labels of a triage round, best effort: mapped by the rule, groups made exclusive, missing ones created where
-   *  the rule and the credential allow. → { add, remove, unmapped, failed } */
+  /**
+   * The labels of a triage round, mapped by the rule. The new labels are ADDED FIRST; only then are the other labels of
+   * the groups that now have their label removed, so a failed add never leaves a group empty. A label the repository
+   * lacks is created first when the rule allows it (createLabels) and else never added (an add would create it), also
+   * when its existence cannot be checked. → { add, remove, unmapped, absent, failed } (failed: try again)
+   */
   async function applyTriageLabels(rule, event, values) {
     const o = rule.options || {};
+    const groups = o.labelGroups || [];
     const { labels, unmapped } = labelsFromValues(values, o.labelMap);
-    const res = { add: [], remove: [], unmapped, failed: [] };
+    const res = { add: [], remove: [], unmapped, absent: [], failed: [] };
     if (!labels.length) return res;
     const host = H(event.repo);
     const at = { projectDir: rule.projectDir, repo: event.repo, number: event.number };
-    const fresh = await host.getIssue?.(at).catch?.(() => null);
-    const current = fresh?.ok ? labelNames(fresh.issue?.labels) : [];
-    let { add, remove } = labelChanges(current, labels, o.labelGroups || []);
-    if (add.length && host.repoLabels) {
-      const known = await host.repoLabels(at).catch(() => null);
-      if (known?.ok) {
-        const have = new Set((known.labels || []).map((l) => l.toLowerCase()));
-        const missing = add.filter((l) => !have.has(l.toLowerCase()));
-        for (const l of missing) {
-          const made = o.createLabels && host.createLabel ? await host.createLabel({ ...at, name: l }).catch(() => null) : null;
-          if (!made?.ok) { res.failed.push(l); add = add.filter((x) => x !== l); }
-        }
-      }
+    const fresh = await Promise.resolve(host.getIssue?.(at)).catch(() => null);
+    if (!fresh?.ok) { res.failed.push(...labels); return res; }
+    const current = labelNames(fresh.issue?.labels);
+    const { add, remove } = labelChanges(current, labels, groups);
+    const ready = [];
+    for (const l of add) {
+      if (!host.labelExists) { ready.push(l); continue; }          // tags (Azure DevOps): nothing to create
+      const ex = await Promise.resolve(host.labelExists({ ...at, name: l })).catch(() => null);
+      if (ex?.ok && ex.exists) { ready.push(l); continue; }
+      if (!o.createLabels) { (ex?.ok ? res.absent : res.failed).push(l); continue; }
+      const made = host.createLabel ? await Promise.resolve(host.createLabel({ ...at, name: l })).catch(() => null) : null;
+      if (made?.ok) ready.push(l); else res.failed.push(l);
     }
-    for (const l of remove) {
-      const r = await host.removeLabel?.({ ...at, label: l }).catch(() => null);
+    if (ready.length) {
+      const r = await Promise.resolve(host.addLabels?.({ ...at, labels: ready })).catch(() => null);
+      if (!r?.ok) { res.failed.push(...ready); return res; }      // nothing removed: the group keeps its label
+      res.add.push(...ready);
+    }
+    const have = new Set([...current, ...res.add].map((l) => l.toLowerCase()));
+    const done = new Set(labels.filter((l) => have.has(l.toLowerCase())).map((l) => groupOf(l, groups)).filter(Boolean));
+    for (const l of remove.filter((c) => done.has(groupOf(c, groups)))) {
+      const r = await Promise.resolve(host.removeLabel?.({ ...at, label: l })).catch(() => null);
       if (r?.ok) res.remove.push(l); else res.failed.push(l);
-    }
-    if (add.length) {
-      const r = await host.addLabels?.({ ...at, labels: add }).catch(() => null);
-      if (r?.ok) res.add.push(...add); else res.failed.push(...add);
     }
     return res;
   }

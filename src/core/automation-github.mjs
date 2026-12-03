@@ -5,7 +5,10 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { downloadIssueImages } from './automation-images.mjs';
-import { isOwnComment, isTrustedCommenter } from './automations.mjs';
+import { isBotComment, isOwnComment, isTrustedCommenter, postedCommentIds } from './automations.mjs';
+
+/** How many of an issue's newest comments its pictures are read from. */
+const PICTURE_COMMENTS = 50;
 import { readEgressPolicy, decide as egressDecide } from './egress-proxy.mjs';
 
 const FULL = 'application/vnd.github.full+json';
@@ -34,7 +37,7 @@ export async function newestItems(ghApi, { repo, path, accept, want = 30, perPag
   return { ok: true, items: items.slice(-want) };
 }
 
-/** removeLabel, repoLabels and createLabel for the automation host. */
+/** removeLabel, labelExists and createLabel for the automation host. */
 export function githubLabelOps(ghApi) {
   return {
     // A triage round's exclusive label groups; a label the issue no longer has is fine.
@@ -42,17 +45,10 @@ export function githubLabelOps(ghApi) {
       const r = await ghApi({ role: 'write', repo, method: 'DELETE', path: `repos/${repo}/issues/${Number(number)}/labels/${encodeURIComponent(label)}` });
       return r.ok || r.status === 404 ? { ok: true } : r;
     },
-    // The repository's label names (at most 300), so a round knows which mapped labels it must create first.
-    repoLabels: async ({ repo }) => {
-      const out = [];
-      for (let page = 1; page <= 3; page++) {
-        const r = await ghApi({ repo, path: `repos/${repo}/labels?per_page=100&page=${page}` });
-        if (!r.ok) return r;
-        const items = Array.isArray(r.json) ? r.json : [];
-        out.push(...items.map((l) => l?.name).filter(Boolean));
-        if (items.length < 100) break;
-      }
-      return { ok: true, labels: out };
+    // Does the repository have this label? One request per label, so any number of labels is checked exactly.
+    labelExists: async ({ repo, name }) => {
+      const r = await ghApi({ repo, path: `repos/${repo}/labels/${encodeURIComponent(name)}` });
+      return r.ok ? { ok: true, exists: true } : r.status === 404 ? { ok: true, exists: false } : r;
     },
     // A mapped label the repository lacks (needs a credential that may manage labels); one that exists already is fine.
     createLabel: async ({ repo, name }) => {
@@ -64,8 +60,9 @@ export function githubLabelOps(ghApi) {
 
 /**
  * Where an issue's pictures may come from, under the same trust gate as starting a run: the issue body when its author
- * is trusted (or a maintainer's trigger label let it in: `issueTrusted`), comments by trusted commenters, and Worca's
- * own comments (by author). Pictures anywhere else are never downloaded: each such comment is listed as skipped.
+ * is trusted (or a maintainer's trigger label let it in: `issueTrusted`) and comments by trusted commenters. Never
+ * Worca's own comments: Worca uploads no pictures, so one there was echoed from someone else's text. Pictures anywhere
+ * else are never downloaded; each such comment is listed as skipped.
  * → { sources: [{ from, html }], skipped: [{ from, why }] }
  */
 export function pictureSources({ issue = null, comments = [], filter = {}, ownLogins = [], issueTrusted = false } = {}) {
@@ -78,7 +75,9 @@ export function pictureSources({ issue = null, comments = [], filter = {}, ownLo
   for (const c of Array.isArray(comments) ? comments : []) {
     if (!c?.body_html) continue;
     const from = `a comment by @${c.user?.login || 'unknown'}`;
-    if (isOwnComment(c, { ownLogins }) || isTrustedCommenter(c, filter)) sources.push({ from, html: c.body_html });
+    // Never a bot's, an App's or one of Worca's logins (when in doubt, a picture is left out, never let in).
+    if (isBotComment(c) || isOwnComment(c, { ownLogins })) continue;
+    if (isTrustedCommenter(c, filter)) sources.push({ from, html: c.body_html });
     else if (hasPicture(c.body_html)) skipped.push({ from, why: 'untrusted commenter, not loaded' });
   }
   return { sources, skipped };
@@ -96,11 +95,10 @@ export function createGithubIssuePictures({ ghApi, fetch: doFetch = globalThis.f
   return async ({ repo, number, filter = {}, ownLogins = [], issueTrusted = false }) => {
     const issue = await ghApi({ repo, path: `repos/${repo}/issues/${Number(number)}`, accept: FULL });
     if (!issue.ok) return none();
-    const path0 = `repos/${repo}/issues/${Number(number)}/comments?per_page=100`;
-    let c = await ghApi({ repo, path: path0, accept: FULL });
-    const last = c.ok ? LAST_PAGE_RE.exec(String(c.link || ''))?.[1] : null;
-    if (last && Number(last) > 1) c = await ghApi({ repo, path: `${path0}&page=${Number(last)}`, accept: FULL });
-    const picked = pictureSources({ issue: issue.json, comments: c.ok && Array.isArray(c.json) ? c.json : [], filter, ownLogins, issueTrusted });
+    const c = await newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, accept: FULL, want: PICTURE_COMMENTS });
+    const posted = postedCommentIds(repo, (c.ok ? c.items : []).map((x) => x?.id));
+    const comments = (c.ok ? c.items : []).filter((x) => !(x?.id != null && posted.has(String(x.id))));   // Worca's own: no pictures
+    const picked = pictureSources({ issue: issue.json, comments, filter, ownLogins, issueTrusted });
     const got = await downloadIssueImages(picked.sources, { fetch: doFetch, allowHost });
     const skipped = [...picked.skipped, ...got.skipped];
     if (!got.images.length) return none(skipped);

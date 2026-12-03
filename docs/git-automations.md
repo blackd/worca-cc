@@ -146,13 +146,15 @@ nothing on its issues (there is no plan waiting). With **Re-run on comments** ea
 - **Label groups** (`options.labelGroups`, prefixes, case does not matter): an issue keeps one label per group. Setting
   `status: needs clarification` removes `status: ready` from the issue; labels outside the groups are never removed.
 - **Missing labels** are created first when `createLabels` is on (the default) and Worca's credential may manage
-  labels; otherwise only labels the repository already has are set. On Azure DevOps labels are tags, which need no
+  labels. With it off, a label the repository lacks is never set (Activity names it), and nor is one whose existence
+  cannot be checked: adding a missing label to an issue would create it. On Azure DevOps labels are tags, which need no
   creating.
 - **Skip labels** are the rule's **Skip issues with these labels**: a person setting `status: in progress` stops the rule
   on that issue, including later comment rounds.
 
-The comment is posted first and the labels after it; a step that fails is tried again on the next tick, and neither is
-done twice.
+The comment is posted first and the labels after it. The new labels are added before the other labels of their groups
+are removed, so a failed add never leaves a group without its label. A label change that fails is tried again on the
+next ticks, up to 5 times, then given up with a note in Activity; the comment is never posted twice.
 
 ### Pictures in issues
 
@@ -162,7 +164,8 @@ pictures' links, signed for a few minutes. Worca downloads them at once, before 
 the run as files; the task lists them, and names those it could not attach and why.
 
 - Pictures come only from where a run may come from: the issue body when its author is trusted (or a maintainer's
-  trigger label let the issue in), comments by trusted commenters, and Worca's own comments. A picture anywhere else
+  trigger label let the issue in) and comments by trusted commenters, among the newest 50. Never from Worca's own
+  comments (Worca uploads no pictures, so one there was copied from someone else's text) or a bot's. A picture anywhere else
   is never downloaded; the task names it as from an untrusted commenter, not loaded.
 - Only GitHub's attachment hosts over https are fetched (`private-user-images.githubusercontent.com`,
   `user-images.githubusercontent.com`, `objects.githubusercontent.com`, `camo.githubusercontent.com` and

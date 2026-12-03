@@ -38,7 +38,7 @@ const RESULT = 'Thanks for the report. Which version do you run?\n\n```worca-tri
 function harness({ result = RESULT } = {}) {
   const clock = { t: T0 + 2 * MIN };
   const gh = { issues: new Map(), posted: [], added: [], removed: [], created: [], repoLabels: ['bug', 'status: ready', 'size: S'],
-    commentFails: 0 };
+    commentFails: 0, addFails: 0, labelLookupFails: false, order: [] };
   const runs = new Map(); const calls = { start: [], notify: [], draft: [] };
   let seq = 0;
   const deps = {
@@ -48,9 +48,10 @@ function harness({ result = RESULT } = {}) {
       getIssue: async ({ number }) => (gh.issues.has(number) ? { ok: true, issue: gh.issues.get(number) } : { ok: false }),
       listComments: async () => ({ ok: true, items: [] }),
       comment: async (a) => { if (gh.commentFails > 0) { gh.commentFails--; return { ok: false, error: 'offline' }; } gh.posted.push(a); return { ok: true }; },
-      addLabels: async (a) => { gh.added.push(...a.labels); return { ok: true }; },
-      removeLabel: async (a) => { gh.removed.push(a.label); return { ok: true }; },
-      repoLabels: async () => ({ ok: true, labels: gh.repoLabels }),
+      addLabels: async (a) => { gh.order.push('add'); if (gh.addFails > 0) { gh.addFails--; return { ok: false, error: 'offline' }; } gh.added.push(...a.labels); return { ok: true }; },
+      removeLabel: async (a) => { gh.order.push('remove'); gh.removed.push(a.label); return { ok: true }; },
+      labelExists: async ({ name }) => (gh.labelLookupFails ? { ok: false, error: 'offline' }
+        : { ok: true, exists: gh.repoLabels.some((l) => l.toLowerCase() === name.toLowerCase()) }),
       createLabel: async (a) => { gh.created.push(a.name); return { ok: true }; },
     },
     ownLogins: async () => ['worca-bot'],
@@ -142,6 +143,7 @@ test('engine: a triage round posts ONE comment and sets the mapped labels; no PR
   assert.match(h.gh.posted[0].body, /Which version do you run\?/);
   assert.doesNotMatch(h.gh.posted[0].body, /worca-triage/);
   assert.deepEqual(h.gh.removed, ['status: ready', 'size: S']);
+  assert.deepEqual(h.gh.order, ['add', 'remove', 'remove'], 'the new labels go on before the old ones come off');
   assert.deepEqual(h.gh.created, ['status: needs clarification', 'size: M'], 'missing labels are created');
   assert.deepEqual(h.gh.added, ['status: needs clarification', 'size: M']);
   const ev = listEvents()[0];
@@ -171,7 +173,7 @@ test('engine: a failed comment is retried; labels are set once; createLabels off
   assert.equal(h.gh.posted.length, 1);
   assert.deepEqual(h.gh.created, []);
   assert.deepEqual(h.gh.added, ['size: M']);
-  assert.match(h.calls.notify.at(-1).message, /could not change status: needs clarification/);
+  assert.match(h.calls.notify.at(-1).message, /not in the repository status: needs clarification/);
 });
 
 test('engine: comment rounds on a triage rule give one comment per round; a skip label stops it', async () => {
@@ -297,7 +299,7 @@ test('security: pictures only from a trusted issue author, trusted commenters an
     { user: { login: 'dave' }, author_association: 'NONE', body_html: '<p>no picture</p>' },
   ];
   const picked = pictureSources({ issue: issueJson, comments, ownLogins: ['worca-bot'], issueTrusted: false });
-  assert.deepEqual(picked.sources.map((s) => s.from), ['a comment by @carol', 'a comment by @worca-bot']);
+  assert.deepEqual(picked.sources.map((s) => s.from), ['a comment by @carol']);
   assert.deepEqual(picked.skipped, [{ from: 'the issue', why: 'its author is not trusted, not loaded' },
     { from: 'a comment by @mallory', why: 'untrusted commenter, not loaded' }]);
   // End to end with a fake GitHub: the outsider's picture is never requested.
@@ -307,7 +309,7 @@ test('security: pictures only from a trusted issue author, trusted commenters an
     fetch: async (url) => { asked.push(url); return resp(200, PNG); } });
   const out = await get({ repo: REPO, number: 7, filter: {}, ownLogins: ['worca-bot'], issueTrusted: true });
   try {
-    assert.deepEqual(out.files.map((f) => f.from), ['the issue', 'a comment by @carol', 'a comment by @worca-bot']);
+    assert.deepEqual(out.files.map((f) => f.from), ['the issue', 'a comment by @carol'], 'never from Worca\'s own comments');
     assert.ok(!asked.some((u) => u.includes('/2/')), 'the untrusted commenter\'s picture is not fetched');
     assert.match(picturesText(out.files, out.skipped), /a comment by @mallory could not be attached: untrusted commenter, not loaded/);
   } finally { await out.cleanup(); }
@@ -320,4 +322,72 @@ test('security: pictures only from a trusted issue author, trusted commenters an
   h.gh.issues.set(8, issue(8));
   await engine.handleEvent(issueEvent(REPO, issue(8)));
   assert.deepEqual([seen.issueTrusted, seen.filter.allowLogins, seen.ownLogins], [true, ['dave'], ['worca-bot']]);
+});
+
+test('review: a failed label change is tried again; a failed add removes nothing; it is given up after a few tries', async () => {
+  const h = harness();
+  rule();
+  h.gh.issues.set(9, issue(9, { labels: [{ name: 'status: ready' }] }));
+  h.gh.addFails = 1;
+  await h.engine.handleEvent(issueEvent(REPO, issue(9)));
+  h.finish(1);
+  await h.engine.tick();
+  assert.deepEqual(h.gh.removed, [], 'the add failed: the group keeps its label');
+  assert.equal(listEvents()[0].status, 'running');
+  assert.equal(listEvents()[0].phase, 'labels:1');
+  await h.engine.tick();
+  assert.deepEqual(h.gh.added, ['status: needs clarification', 'size: M']);
+  assert.deepEqual(h.gh.removed, ['status: ready']);
+  assert.equal(listEvents()[0].status, 'done');
+  assert.equal(h.gh.posted.length, 1, 'the comment is not posted again');
+});
+
+test('review: a label change that keeps failing is given up after a few tries, with a note', async () => {
+  const g = harness();
+  rule({ options: { labelMap: MAP, labelGroups: GROUPS } });
+  g.gh.issues.set(10, issue(10));
+  g.gh.addFails = 99;
+  await g.engine.handleEvent(issueEvent(REPO, issue(10)));
+  g.finish(1);
+  for (let i = 0; i < 6; i++) await g.engine.tick();
+  const ev = listEvents().find((e) => e.number === 10);
+  assert.equal(ev.status, 'done');
+  assert.match(g.calls.notify.at(-1).message, /could not change/);
+});
+
+test('review: with createLabels off nothing is added whose existence cannot be checked (an add would create it)', async () => {
+  const h = harness();
+  rule({ options: { labelMap: MAP, labelGroups: GROUPS, createLabels: false } });
+  h.gh.issues.set(11, issue(11, { labels: [{ name: 'status: ready' }] }));
+  h.gh.labelLookupFails = true;
+  await h.engine.handleEvent(issueEvent(REPO, issue(11)));
+  h.finish(1);
+  await h.engine.tick();
+  assert.deepEqual([h.gh.added, h.gh.created, h.gh.removed], [[], [], []]);
+  assert.equal(listEvents()[0].phase, 'labels:1', 'tried again once the lookup works');
+  h.gh.labelLookupFails = false;
+  h.gh.repoLabels = ['status: needs clarification'];
+  await h.engine.tick();
+  assert.deepEqual(h.gh.added, ['status: needs clarification']);
+  assert.deepEqual(h.gh.removed, ['status: ready']);
+  assert.equal(listEvents()[0].status, 'done');
+  assert.match(h.calls.notify.at(-1).message, /not in the repository size: M/);
+});
+
+test('review: pictures are read from the newest comments of a long thread', async () => {
+  const { createGithubIssuePictures } = await import('../src/core/automation-github.mjs');
+  const pic = (n) => `<img src="https://private-user-images.githubusercontent.com/${n}/p.png?jwt=x">`;
+  const page = (p) => Array.from({ length: p === 2 ? 1 : 100 }, (_, i) => ({ id: (p - 1) * 100 + i + 1, user: { login: 'carol' },
+    author_association: 'MEMBER', body_html: (p - 1) * 100 + i + 1 === 101 ? pic(101) : '<p>x</p>' }));
+  const asked = [];
+  const ghApi = async ({ path }) => {
+    asked.push(path);
+    if (!path.includes('/comments')) return { ok: true, json: { body_html: '' } };
+    const p = Number(/[?&]page=(\d+)/.exec(path)?.[1] || 1);
+    return { ok: true, json: page(p), link: '<https://api.github.com/x?page=2>; rel="last"' };
+  };
+  const get = createGithubIssuePictures({ ghApi, allowHost: () => true, fetch: async () => resp(200, PNG) });
+  const out = await get({ repo: REPO, number: 1, filter: {}, issueTrusted: true });
+  try { assert.equal(out.files.length, 1, 'the picture in comment 101, on the last page'); } finally { await out.cleanup(); }
+  assert.ok(asked.some((p) => /page=2/.test(p)));
 });
