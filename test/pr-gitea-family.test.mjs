@@ -150,14 +150,16 @@ test('Watch PR on the family: snapshot, checks, build log and replies in both fl
       assert.ok(f.calls.some((c) => c.url.includes('/compare/')), 'a failing check reads how far behind the PR is');
     } },
     { name: 'snapshot: trust on a public repository, a request-changes review, a resolved old-side thread, a closed PR', run: async () => {
-      const pub = { ...G.prOpen, base: { ...G.prOpen.base, repo: { full_name: 'tests/worca-tests', private: false } }, requested_reviewers: [{ login: 'rev' }] };
+      // The host lists anyone who reviewed as a requested reviewer: 'stranger' is there and must stay untrusted.
+      const pub = { ...G.prOpen, base: { ...G.prOpen.base, repo: { full_name: 'tests/worca-tests', private: false } }, requested_reviewers: [{ login: 'stranger' }] };
       const reviews = [...G.reviews, { id: 6, state: 'REQUEST_CHANGES', body: 'rename it', dismissed: false, comments_count: 1, user: { login: 'rev' } }, { id: 7, state: 'APPROVED', body: '', dismissed: false, comments_count: 0, user: { login: 'stranger' } }];
       const old = { ...G.oldSideComments[0], resolver: { login: 'rev' }, user: { login: 'stranger' } };
-      use(gitea, routesFor('gitea', API, { pr: pub, statuses: { [HEAD]: [] }, reviews, reviewComments: { 4: G.reviewComments, 6: [old] } }));
+      const pubRoutes = (assignees) => routesFor('gitea', API, { pr: pub, statuses: { [HEAD]: [] }, reviews, reviewComments: { 4: G.reviewComments, 6: [old] }, assignees });
+      use(gitea, pubRoutes(res(200, [{ login: 'rev' }])));
       const snap = await gitea.prWatchSnapshot({ prUrl: PR(3), env: ENV });
       assert.equal(snap.ok, true, snap.error);
       assert.deepEqual(snap.pr.threads.map((t) => [t.nodeId, t.isResolved, t.comments.map((c) => c.authorAssociation)]), [[1721, false, ['MEMBER']], [1729, true, ['NONE']], ['c1720', false, ['MEMBER']]],
-        'the author and requested reviewers are MEMBER, a stranger NONE; an old-side comment is its own thread, resolved by its resolver');
+        'the author and assignable users are MEMBER, a stranger NONE; an old-side comment is its own thread, resolved by its resolver');
       assert.deepEqual(snap.pr.reviews, [{ databaseId: 6, state: 'CHANGES_REQUESTED', body: 'rename it', author: { login: 'rev' }, authorAssociation: 'MEMBER' }]);
       // watch.trustedReviewers: a stranger's comment counts only once their login is listed (any case).
       const strangers = snap.pr.threads.find((t) => t.nodeId === 1729).comments[0];
@@ -165,6 +167,12 @@ test('Watch PR on the family: snapshot, checks, build log and replies in both fl
       assert.equal(countsAsRequest(strangers, 'mirinimi', []), false);
       assert.equal(countsAsRequest(strangers, 'mirinimi', ['Stranger']), true);
       assert.deepEqual([snap.pr.behindBy, snap.pr.baseSettled], [0, true], 'no failure: no base read');
+      // The assignees list cannot be read: only the PR author is trusted.
+      use(gitea, pubRoutes(res(500, { message: 'boom' })));
+      const narrow = await gitea.prWatchSnapshot({ prUrl: PR(3), env: ENV });
+      assert.equal(narrow.ok, true, narrow.error);
+      assert.deepEqual(narrow.pr.reviews.map((x) => [x.author.login, x.authorAssociation]), [['rev', 'NONE']]);
+      assert.deepEqual(narrow.pr.threads.map((t) => t.comments.map((c) => c.authorAssociation)), [['MEMBER'], ['NONE'], ['MEMBER']]);
       use(gitea, routesFor('gitea', API, { pr: G.prMerged }));
       assert.deepEqual(await gitea.prWatchSnapshot({ prUrl: PR(1), env: ENV }), { ok: true, pr: { url: PR(1), state: 'MERGED', branch: 'feat/clean', base: 'master', author: { login: 'mirinimi' }, headSha: G.prMerged.head.sha, contexts: [], threads: [], reviews: [] } });
     } },

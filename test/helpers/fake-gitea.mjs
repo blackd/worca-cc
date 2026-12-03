@@ -54,6 +54,7 @@ export function routesFor(flavour, api, o = {}) {
     { match: new RegExp(`^${A}/pulls/${n}/reviews\\?`), reply: paged(reviews) },
     { match: new RegExp(`^${A}/pulls/${n}/reviews/(\\d+)/comments$`), reply: (u) => res(200, rc[/reviews\/(\d+)\/comments$/.exec(u)[1]] || []) },
     { match: new RegExp(`^${A}/issues/${n}/comments\\?`), reply: paged(o.issueComments ?? F.issueComments) },
+    { match: new RegExp(`^${A}/assignees$`), reply: o.assignees ?? res(200, []) },
     { match: new RegExp(`^${A}/commits/([0-9a-f]+)/statuses\\?`), reply: (u) => { const sha = /commits\/([0-9a-f]+)\/statuses/.exec(u)[1]; return page(u) > 1 ? res(200, []) : res(200, statuses[sha] || []); } },
     { match: new RegExp(`^${A}/compare/`), reply: res(200, { total_commits: o.compare ?? 2 }) },
     { match: new RegExp(`^${A}/actions/runs\\?`), reply: (u) => res(200, { total_count: runs.length, workflow_runs: page(u) > 1 ? [] : runs }) },

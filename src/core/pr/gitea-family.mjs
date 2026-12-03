@@ -365,10 +365,18 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
     return [...by.values()];
   };
 
+  /** Logins that may manage this repository's issues or pull requests (GET /assignees, open to any token that can
+   *  read the repository). [] when it cannot be read: a failure narrows trust to the PR author, never widens it. */
+  async function writersOf(p, env) {
+    const { json } = await optional(apiFetch('read', p.host, `${repoApi(p)}/assignees`, { env }), { json: [] });
+    return (Array.isArray(json) ? json : []).map((u) => u?.login).filter(Boolean);
+  }
+
   /**
    * { ok, pr } for a watched PR, in the gh snapshot's shape. Trust: in a private repository every commenter is a
-   * MEMBER; in a public one only the PR author and its requested reviewers are, so a stranger's comment never starts a
-   * fix run. A reviewer's "request changes" is a review keyed by its id.
+   * MEMBER; in a public one only the PR author and the repository's assignable users (writersOf) are, so a stranger's
+   * comment never starts a fix run. `requested_reviewers` is not a trust signal: the host adds anyone who submits a
+   * review to it, and a review needs only read access. A reviewer's "request changes" is a review keyed by its id.
    */
   async function prWatchSnapshot({ prUrl, env = process.env } = {}) {
     const p = parse(prUrl, env);
@@ -378,7 +386,7 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
       if (!r) return { ok: false, class: 'failed', error: `malformed ${label} pull request (or a pull request from a fork)` };
       if (r.closed) return { ok: true, pr: { ...r.facts, contexts: [], threads: [], reviews: [] } };
       const priv = r.pr.base?.repo?.private === true;
-      const insiders = new Set([r.facts.author.login, ...(Array.isArray(r.pr.requested_reviewers) ? r.pr.requested_reviewers : []).map((u) => u?.login)].filter(Boolean));
+      const insiders = new Set([r.facts.author.login, ...(priv ? [] : await writersOf(p, env))].filter(Boolean));
       const trustOf = (user) => (priv || insiders.has(user?.login) ? 'MEMBER' : 'NONE');
       const reviews = latestReviews(r.reviews).filter((x) => x.state === 'REQUEST_CHANGES')
         .map((x) => ({ databaseId: x.id, state: 'CHANGES_REQUESTED', body: String(x.body || `${x.user.login} requested changes.`),
