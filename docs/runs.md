@@ -237,7 +237,7 @@ or a review that requests changes from the PR author or a collaborator. A review
 review bot, usually) counts too once its login is listed in the project's Settings under **Pull requests ›
 Reviewers that may trigger a fix**.
 
-On GitHub, a PR-level comment from a listed reviewer counts too, if it was posted after Watch PR was turned on
+On GitHub, Gitea, Forgejo and Codeberg, a PR-level comment from a listed reviewer counts too, if it was posted after Watch PR was turned on
 and asks for code changes. Review bots also post notices ("review skipped", "rate limit exceeded"), placeholders
 and summaries on the PR, so before starting a run Worca asks a small helper model (the project's classifier
 helper when one is set, else the Quick jobs role) whether the comment requests changes; this costs well under a cent. A comment that doesn't is skipped

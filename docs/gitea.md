@@ -137,7 +137,8 @@ the sources it reads:
 | The base head's checks | The commit statuses of the base branch's tip |
 | Behind the base (`compare`) | The commits on the base the PR head lacks |
 | Merge conflicts | The pull request's own merge verdict, which the host computes after each push |
-| A review thread | An inline review comment and the comments on the same file and line. In a private repository every commenter counts; in a public one only the PR author's and those of users who can manage the repository's issues or pull requests (the users you can assign). Add anyone else under **Reviewers that may trigger a fix**. A general PR comment from such a commenter counts as a review request, as on Azure DevOps. |
+| A review thread | An inline review comment and the comments on the same file and line. In a private repository every commenter counts; in a public one only the PR author's and those of users who can manage the repository's issues or pull requests (the users you can assign). Add anyone else under **Reviewers that may trigger a fix**. |
+| A general PR comment | Counts only from a reviewer listed under **Reviewers that may trigger a fix**, when it was posted or edited after Watch PR was turned on, has stopped changing, and a quick model check finds it asks for code changes. As on GitHub. |
 | A "changes requested" review | A review with **Request changes** that is not dismissed, one per reviewer |
 | Reply on the thread | Gitea: a new review with one comment on the same file and line. Forgejo: a comment added to the reviewer's review. |
 

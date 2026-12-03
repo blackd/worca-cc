@@ -325,7 +325,9 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
 
   /** Inline comments grouped into threads by path and line (the family has no thread objects; `position` is the new
    *  side, `original_position` the old side, one of them 0); a thread is resolved when its root carries a resolver.
-   *  PR-level comments are threads of one, with a `c` prefix on their id. */
+   *  PR-level comments are not threads: they go out in GitHub's issue-comment shape, for the listed-reviewer path
+   *  in pr-watch.mjs (collectTriggers). These hosts keep one `updated_at`, which an edit moves, so an edited comment is
+   *  a new version; nothing can be hidden, so `isMinimized` is always false. */
   async function threadsOf(p, reviews, env, trustOf) {
     const [inline, { values: issueComments }] = await Promise.all([reviewComments(p, reviews, env), listAll(p.host, `${issueApi(p)}/comments`, { env })]);
     const comment = (c) => ({ databaseId: c.id, body: String(c.body || ''), author: { login: c.user?.login || NO_USER }, authorAssociation: trustOf(c.user) });
@@ -335,8 +337,9 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
       if (!threads.has(key)) threads.set(key, { nodeId: c.id, isResolved: c.resolver != null, comments: [] });
       threads.get(key).comments.push(comment(c));
     }
-    const top = issueComments.filter((c) => Number.isSafeInteger(c?.id)).map((c) => ({ nodeId: `c${c.id}`, isResolved: false, comments: [comment(c)] }));
-    return [...threads.values(), ...top];
+    const comments = issueComments.filter((c) => Number.isSafeInteger(c?.id)).map((c) => ({ ...comment(c), createdAt: c.created_at,
+      lastEditedAt: c.updated_at && c.updated_at !== c.created_at ? c.updated_at : null, updatedAt: c.updated_at || c.created_at, isMinimized: false }));
+    return { threads: [...threads.values()], comments };
   }
 
   /** The PR and everything the watch and the checks line read about it. */
@@ -391,9 +394,10 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
       const reviews = latestReviews(r.reviews).filter((x) => x.state === 'REQUEST_CHANGES')
         .map((x) => ({ databaseId: x.id, state: 'CHANGES_REQUESTED', body: String(x.body || `${x.user.login} requested changes.`),
           author: { login: x.user.login }, authorAssociation: trustOf(x.user) }));
+      const { threads, comments } = await threadsOf(p, r.reviews, env, trustOf);
       return { ok: true, pr: { ...r.facts, mergeable: r.mergeable, behindBy: r.behind,
         baseFailing: r.baseRes.failing, basePassing: r.baseRes.passing, basePending: r.baseRes.pending, baseSettled: r.baseRes.settled,
-        contexts: r.contexts, threads: await threadsOf(p, r.reviews, env, trustOf), reviews } };
+        contexts: r.contexts, threads, comments, reviews } };
     } catch (e) { return watchFailure(e); }
   }
 
@@ -451,9 +455,8 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
   async function replyToThread({ prUrl, threadId, body, env = process.env } = {}) {
     const p = parse(prUrl, env);
     const id = String(threadId ?? '');
-    if (!p || !/^c?[1-9]\d*$/.test(id)) return { ok: false, class: 'failed', error: 'invalid thread reply request' };
+    if (!p || !/^[1-9]\d*$/.test(id)) return { ok: false, class: 'failed', error: 'invalid thread reply request' };
     try {
-      if (id.startsWith('c')) { await apiFetch('write', p.host, `${issueApi(p)}/comments`, { method: 'POST', env, body: { body } }); return { ok: true }; }
       const { values: reviews } = await listAll(p.host, `${prApi(p)}/reviews`, { env });
       const root = (await reviewComments(p, reviews, env)).find((c) => c.id === Number(id));
       if (!root) return { ok: false, class: 'failed', error: `${label} review comment ${id} not found` };

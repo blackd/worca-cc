@@ -8,7 +8,7 @@ import * as gitea from '../src/core/pr/gitea.mjs';
 import * as forgejo from '../src/core/pr/forgejo.mjs';
 import * as codeberg from '../src/core/pr/codeberg.mjs';
 import { prWatchSnapshot as giWatch, prWatchJobLog, _testing as gitInfo } from '../src/core/git-info.mjs';
-import { countsAsRequest } from '../src/core/pr-watch.mjs';
+import { collectTriggers, countsAsRequest } from '../src/core/pr-watch.mjs';
 import { FIX, res, fakeFetch, routesFor } from './helpers/fake-gitea.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
@@ -134,18 +134,29 @@ const HEAD = G.prOpen.head.sha; const BASE = G.prOpen.base.sha;
 test('Watch PR on the family: snapshot, checks, build log and replies in both flavours', async () => {
   await checkRows([
     { name: 'gitea snapshot: facts, statuses as checks (run link) or statuses, newest per context, base results and behind on a failure', run: async () => {
-      const f = use(gitea, routesFor('gitea', API, { statuses: { [HEAD]: G.statuses, [BASE]: [{ id: 1, context: 'ci/lint', status: 'success', target_url: null }] } }));
+      // The captures were trimmed of comment times: the row supplies them (an edit moves updated_at).
+      const at = { created_at: '2026-11-11T10:00:00Z', updated_at: '2026-11-11T10:05:00Z' };
+      const f = use(gitea, routesFor('gitea', API, { statuses: { [HEAD]: G.statuses, [BASE]: [{ id: 1, context: 'ci/lint', status: 'success', target_url: null }] },
+        issueComments: G.issueComments.map((c) => ({ ...c, ...at })) }));
       const snap = await gitea.prWatchSnapshot({ prUrl: PR(3), env: ENV });
       assert.equal(snap.ok, true, snap.error);
-      const { contexts, threads, reviews, ...facts } = snap.pr;
+      const { contexts, threads, comments, reviews, ...facts } = snap.pr;
       assert.deepEqual(facts, { url: PR(3), state: 'OPEN', branch: 'feat/failing', base: 'master', author: { login: 'mirinimi' }, headSha: HEAD, baseSha: BASE,
         mergeable: 'MERGEABLE', behindBy: 2, baseFailing: [], basePassing: ['ci/lint'], basePending: [], baseSettled: true });
       assert.deepEqual(contexts.map((c) => [c.type, c.databaseId ?? c.context, c.type === 'check' ? c.conclusion : c.state, c.name ?? null]),
         [['status', 'ci/worca', 'SUCCESS', null], ['status', 'ci/lint', 'FAILURE', null], ['check', 1945, null, 'echo / echo (pull_request)'], ['check', 1940, 'SUCCESS', 'echo / echo (push)']],
         'the newest status per context wins (ci/worca pending → success); Actions job statuses are checks keyed by the run in their link');
-      assert.deepEqual(threads, [{ nodeId: 1721, isResolved: false, comments: [{ databaseId: 1721, body: 'Inline: consider a trailing newline check.', author: { login: 'mirinimi' }, authorAssociation: 'MEMBER' }] },
-        { nodeId: 'c1720', isResolved: false, comments: [{ databaseId: 1720, body: 'A plain PR comment from worca (edited).', author: { login: 'mirinimi' }, authorAssociation: 'MEMBER' }] }],
-        'a private repository trusts every commenter; PR-level comments are c-threads');
+      assert.deepEqual(threads, [{ nodeId: 1721, isResolved: false, comments: [{ databaseId: 1721, body: 'Inline: consider a trailing newline check.', author: { login: 'mirinimi' }, authorAssociation: 'MEMBER' }] }],
+        'a private repository trusts every commenter');
+      assert.deepEqual(comments, [{ databaseId: 1720, body: 'A plain PR comment from worca (edited).', author: { login: 'mirinimi' }, authorAssociation: 'MEMBER',
+        createdAt: at.created_at, lastEditedAt: at.updated_at, updatedAt: at.updated_at, isMinimized: false }],
+        'a PR-level comment is an issue comment, not a thread; an edit is its version');
+      const now = Date.parse('2026-11-11T11:00:00Z');
+      const fires = (opts) => collectTriggers({ ...snap.pr, contexts: [], threads: [] }, [], { now, ...opts }).comments.map((c) => c.databaseId);
+      assert.deepEqual(fires({}), [], 'no listed reviewer: a PR-level comment starts nothing, even from a member');
+      assert.deepEqual(fires({ trustedLogins: ['Mirinimi'] }), [1720], 'a listed reviewer\'s does');
+      assert.deepEqual(fires({ trustedLogins: ['mirinimi'], commentsSince: '2026-11-11T10:30:00Z' }), [], 'not one from before the watch began');
+      assert.deepEqual(fires({ trustedLogins: ['mirinimi'], now: Date.parse('2026-11-11T10:06:00Z') }), [], 'nor one still changing');
       assert.deepEqual(reviews, []);
       assert.ok(f.calls.some((c) => c.url.includes('/compare/')), 'a failing check reads how far behind the PR is');
     } },
@@ -158,7 +169,7 @@ test('Watch PR on the family: snapshot, checks, build log and replies in both fl
       use(gitea, pubRoutes(res(200, [{ login: 'rev' }])));
       const snap = await gitea.prWatchSnapshot({ prUrl: PR(3), env: ENV });
       assert.equal(snap.ok, true, snap.error);
-      assert.deepEqual(snap.pr.threads.map((t) => [t.nodeId, t.isResolved, t.comments.map((c) => c.authorAssociation)]), [[1721, false, ['MEMBER']], [1729, true, ['NONE']], ['c1720', false, ['MEMBER']]],
+      assert.deepEqual(snap.pr.threads.map((t) => [t.nodeId, t.isResolved, t.comments.map((c) => c.authorAssociation)]), [[1721, false, ['MEMBER']], [1729, true, ['NONE']]],
         'the author and assignable users are MEMBER, a stranger NONE; an old-side comment is its own thread, resolved by its resolver');
       assert.deepEqual(snap.pr.reviews, [{ databaseId: 6, state: 'CHANGES_REQUESTED', body: 'rename it', author: { login: 'rev' }, authorAssociation: 'MEMBER' }]);
       // watch.trustedReviewers: a stranger's comment counts only once their login is listed (any case).
@@ -172,7 +183,7 @@ test('Watch PR on the family: snapshot, checks, build log and replies in both fl
       const narrow = await gitea.prWatchSnapshot({ prUrl: PR(3), env: ENV });
       assert.equal(narrow.ok, true, narrow.error);
       assert.deepEqual(narrow.pr.reviews.map((x) => [x.author.login, x.authorAssociation]), [['rev', 'NONE']]);
-      assert.deepEqual(narrow.pr.threads.map((t) => t.comments.map((c) => c.authorAssociation)), [['MEMBER'], ['NONE'], ['MEMBER']]);
+      assert.deepEqual(narrow.pr.threads.map((t) => t.comments.map((c) => c.authorAssociation)), [['MEMBER'], ['NONE']]);
       use(gitea, routesFor('gitea', API, { pr: G.prMerged }));
       assert.deepEqual(await gitea.prWatchSnapshot({ prUrl: PR(1), env: ENV }), { ok: true, pr: { url: PR(1), state: 'MERGED', branch: 'feat/clean', base: 'master', author: { login: 'mirinimi' }, headSha: G.prMerged.head.sha, contexts: [], threads: [], reviews: [] } });
     } },
@@ -218,10 +229,9 @@ test('Watch PR on the family: snapshot, checks, build log and replies in both fl
       assert.match((await gitea.replyToThread({ prUrl: PR(3), threadId: 4242, body: 'x', env: ENV })).error, /review comment 4242 not found/);
       assert.equal((await gitea.replyToThread({ prUrl: PR(3), threadId: 'x1', body: 'x', env: ENV })).error, 'invalid thread reply request');
     } },
-    { name: 'replyToThread: a c-thread is a PR-level comment; Forgejo adds the reply to the existing review', run: () => withEnv(FENV, async () => {
-      const f = use(gitea, [...routesFor('gitea', API), { match: new RegExp(`^${API}/issues/3/comments$`), method: 'POST', reply: res(201, {}) }]);
-      assert.deepEqual(await gitea.replyToThread({ prUrl: PR(3), threadId: 'c1720', body: 'top', env: ENV }), { ok: true });
-      assert.deepEqual([f.calls.at(-1).method, f.calls.at(-1).body], ['POST', { body: 'top' }]);
+    { name: 'replyToThread: Forgejo adds the reply to the existing review; a PR-level comment is no thread', run: () => withEnv(FENV, async () => {
+      use(gitea, routesFor('gitea', API));
+      assert.equal((await gitea.replyToThread({ prUrl: PR(3), threadId: 'c1720', body: 'top', env: ENV })).error, 'invalid thread reply request');
       const g = use(forgejo, [...routesFor('forgejo', FAPI), { match: new RegExp(`^${FAPI}/pulls/3/reviews/2293236/comments$`), method: 'POST', reply: res(200, { id: 1 }) }]);
       assert.deepEqual(await forgejo.replyToThread({ prUrl: FPR(3), threadId: 27615336, body: 'done' }), { ok: true });
       assert.deepEqual(g.calls.at(-1).body, { path: 'clean.txt', body: 'done', new_position: 1 });
