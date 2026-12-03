@@ -285,3 +285,39 @@ test('ghApi asks for the full media type only when told, and refuses any other A
     assert.equal(seen.length, 2);
   } finally { gi.reset(); }
 });
+
+test('security: pictures only from a trusted issue author, trusted commenters and Worca; an outsider\'s are never fetched', async () => {
+  const { pictureSources, createGithubIssuePictures } = await import('../src/core/automation-github.mjs');
+  const pic = (n) => `<p><img src="https://private-user-images.githubusercontent.com/${n}/p.png?jwt=x"></p>`;
+  const issueJson = { number: 7, body_html: pic(1) };
+  const comments = [
+    { user: { login: 'mallory' }, author_association: 'NONE', body_html: pic(2) },
+    { user: { login: 'carol' }, author_association: 'MEMBER', body_html: pic(3) },
+    { user: { login: 'worca-bot' }, author_association: 'NONE', body_html: pic(4) },
+    { user: { login: 'dave' }, author_association: 'NONE', body_html: '<p>no picture</p>' },
+  ];
+  const picked = pictureSources({ issue: issueJson, comments, ownLogins: ['worca-bot'], issueTrusted: false });
+  assert.deepEqual(picked.sources.map((s) => s.from), ['a comment by @carol', 'a comment by @worca-bot']);
+  assert.deepEqual(picked.skipped, [{ from: 'the issue', why: 'its author is not trusted, not loaded' },
+    { from: 'a comment by @mallory', why: 'untrusted commenter, not loaded' }]);
+  // End to end with a fake GitHub: the outsider's picture is never requested.
+  const asked = [];
+  const ghApi = async ({ path }) => (path.includes('/comments') ? { ok: true, json: comments } : { ok: true, json: issueJson });
+  const get = createGithubIssuePictures({ ghApi, allowHost: () => true,
+    fetch: async (url) => { asked.push(url); return resp(200, PNG); } });
+  const out = await get({ repo: REPO, number: 7, filter: {}, ownLogins: ['worca-bot'], issueTrusted: true });
+  try {
+    assert.deepEqual(out.files.map((f) => f.from), ['the issue', 'a comment by @carol', 'a comment by @worca-bot']);
+    assert.ok(!asked.some((u) => u.includes('/2/')), 'the untrusted commenter\'s picture is not fetched');
+    assert.match(picturesText(out.files, out.skipped), /a comment by @mallory could not be attached: untrusted commenter, not loaded/);
+  } finally { await out.cleanup(); }
+  // The engine tells issuePictures the rule's trust: the issue author, the filter, Worca's logins.
+  const h = harness();
+  let seen = null;
+  h.deps.issuePictures = async (a) => { seen = a; return { files: [], skipped: [] }; };
+  const engine = createAutomationEngine(h.deps);
+  rule({ filter: { allowLogins: ['dave'] } });
+  h.gh.issues.set(8, issue(8));
+  await engine.handleEvent(issueEvent(REPO, issue(8)));
+  assert.deepEqual([seen.issueTrusted, seen.filter.allowLogins, seen.ownLogins], [true, ['dave'], ['worca-bot']]);
+});

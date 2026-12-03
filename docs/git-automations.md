@@ -161,6 +161,9 @@ When Worca reads an issue for a run, it also reads the issue and its comments in
 pictures' links, signed for a few minutes. Worca downloads them at once, before the run starts, and attaches them to
 the run as files; the task lists them, and names those it could not attach and why.
 
+- Pictures come only from where a run may come from: the issue body when its author is trusted (or a maintainer's
+  trigger label let the issue in), comments by trusted commenters, and Worca's own comments. A picture anywhere else
+  is never downloaded; the task names it as from an untrusted commenter, not loaded.
 - Only GitHub's attachment hosts over https are fetched (`private-user-images.githubusercontent.com`,
   `user-images.githubusercontent.com`, `objects.githubusercontent.com`, `camo.githubusercontent.com` and
   `github.com/user-attachments/…`); a picture linked from anywhere else is never fetched. The instance's outbound policy

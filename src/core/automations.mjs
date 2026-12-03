@@ -1133,8 +1133,9 @@ export function createAutomationRunner({ tick, intervalMs = 60_000, env = proces
  *   host.removeLabel({ projectDir, repo, number, label }) → { ok }  (optional: exclusive label groups)
  *   host.repoLabels({ projectDir, repo }) → { ok, labels: [name] }  (optional: without it a label is added as it is)
  *   host.createLabel({ projectDir, repo, name }) → { ok }  (optional: a mapped label the repository lacks)
- *   issuePictures({ projectDir, repo, number }) → { files: [{ name, path, sha256, from }], skipped: [{ from, why }], cleanup }
- *                          (optional: the issue's and its comments' pictures, downloaded for the run)
+ *   issuePictures({ projectDir, repo, number, filter, ownLogins, issueTrusted }) → { files: [{ name, path, sha256, from }],
+ *                          skipped: [{ from, why }], cleanup }  (optional: the pictures of the issue, if its author is
+ *                          trusted, and of trusted and Worca's own comments, downloaded for the run)
  *   resultText(pipelineId) → a triage run's result markdown (default planText)
  *   host.labeledAt({ projectDir, repo, number, label }) → { ok, at }  (optional: when `label` was last added; without
  *                          it a PR trusted by the trigger label alone is reviewed at its first head only)
@@ -1270,7 +1271,11 @@ export function createAutomationEngine(deps = {}) {
     // the run as attached files (best effort: a run without them still starts, and its task says what was missing).
     let pics = null;
     if (ev.kind === 'issue' && deps.issuePictures) {
-      try { pics = await deps.issuePictures({ projectDir: rule.projectDir, repo: ev.repo, number: ev.number }); }
+      // Pictures only from where a run may come from: a trusted issue author (or the trigger label), trusted commenters, Worca.
+      try {
+        pics = await deps.issuePictures({ projectDir: rule.projectDir, repo: ev.repo, number: ev.number, filter: rule.filter || {},
+          ownLogins: await ownLogins(ev.repo), issueTrusted: !!trustOf(ev, rule.filter || {}) });
+      }
       catch (err) { log(`automations: pictures of ${ev.subject}: ${err?.message || err}`); pics = null; }
     }
     const pictures = pics ? picturesText(pics.files || [], pics.skipped || []) : '';
