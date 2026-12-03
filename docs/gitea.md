@@ -66,8 +66,10 @@ credential for its own host, one call at a time; agents never get it, in any gua
    host put in the Gitea list still opens pull requests, but Watch PR reads its builds wrongly.
 
 2. **Create a token per instance.** On the instance: your avatar → **Settings → Applications →
-   Manage Access Tokens**. Grant **repository: Read and Write** (reads only need **Read**). A token
-   is bound to the account that created it, so pushes and pull requests appear under that account.
+   Manage Access Tokens**. Grant **repository: Read and Write** and **issue: Read and Write** (reads
+   only need **Read** on both). A pull request's comments are under the issue scope: without it
+   Watch PR cannot read the pull request and Worca cannot comment on it. A token is bound to the
+   account that created it, so pushes and pull requests appear under that account.
 
 3. **Set each token where Worca runs**, named after its host, and restart Worca. The host becomes a
    suffix: uppercase, every character that is not a letter or digit becomes `_`.

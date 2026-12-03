@@ -8,7 +8,7 @@ URLs and how Watch PR reads a pull request.
 ## Setup
 
 1. Create a token: your avatar → **Settings → Applications → Generate New Token**, with
-   **repository: Read and Write** (reads only need **Read**).
+   **repository: Read and Write** and **issue: Read and Write** (reads only need **Read** on both).
 2. Set it where Worca runs, and restart Worca:
 
    | Variable | Meaning |

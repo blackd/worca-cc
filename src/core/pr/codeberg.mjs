@@ -9,6 +9,6 @@ const HOSTS = Object.freeze([CODEBERG_HOST]);
 export const { available, createPr, viewPr, findPrForBranch, listPullRequestsForBranches, mergedAt, markReady, closePr,
   prComment, prWatchSnapshot, prCheckFacts, failedBuildLog, requeueEvaluation, replyToThread, forkRefusal, _testing } = makeFamilyPr({
   forge: 'codeberg', label: 'Codeberg', flavour: FLAVOUR.forgejo, hosts: () => HOSTS, authHeader: codebergAuthHeader, configured: codebergConfigured,
-  configureHint: 'set WORCA_CODEBERG_TOKEN (a token with repository read and write) where worca runs',
+  configureHint: 'set WORCA_CODEBERG_TOKEN (a token with repository and issue read and write) where worca runs',
   tokenName: () => 'WORCA_CODEBERG_TOKEN',
 });
