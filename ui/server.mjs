@@ -284,6 +284,8 @@ import { secretFileRefusals } from '../src/core/secret-files.mjs';
 import { sealGithubAppKey, loadAppConfig, appBotLogin } from '../src/core/github-app.mjs';
 import { newestItems } from '../src/core/automation-github.mjs';
 import { createOwnIdentityResolver } from '../src/core/automation-identity.mjs';
+import { downloadIssueImages } from '../src/core/automation-images.mjs';
+import { readEgressPolicy, decide as egressDecide } from '../src/core/egress-proxy.mjs';
 import { modelSlot, missingCredentials, describeMissing, workflowNeedsModel } from '../src/core/broker-routing.mjs';
 import { syncPluginSlots } from '../src/core/plugin-broker-slots.mjs';
 import { planClone, cloneProject, CloneError } from '../src/core/clone-project.mjs';
@@ -6539,6 +6541,28 @@ const automationHost = {
   },
   ownLogins: (repo) => automationOwnIdentity(repo),
   addLabels: ({ repo, number, labels }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/labels`, body: { labels } }),
+  // A triage round's exclusive label groups; a label the issue no longer has is fine.
+  removeLabel: async ({ repo, number, label }) => {
+    const r = await ghApi({ role: 'write', repo, method: 'DELETE', path: `repos/${repo}/issues/${Number(number)}/labels/${encodeURIComponent(label)}` });
+    return r.ok || r.status === 404 ? { ok: true } : r;
+  },
+  // The repository's label names (at most 300), so a triage round knows which mapped labels it must create first.
+  repoLabels: async ({ repo }) => {
+    const out = [];
+    for (let page = 1; page <= 3; page++) {
+      const r = await ghApi({ repo, path: `repos/${repo}/labels?per_page=100&page=${page}` });
+      if (!r.ok) return r;
+      const items = Array.isArray(r.json) ? r.json : [];
+      out.push(...items.map((l) => l?.name).filter(Boolean));
+      if (items.length < 100) break;
+    }
+    return { ok: true, labels: out };
+  },
+  // A mapped label the repository lacks (needs a credential that may manage labels); one that exists already is fine.
+  createLabel: async ({ repo, name }) => {
+    const r = await ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/labels`, body: { name, color: 'ededed' } });
+    return r.ok || r.status === 422 ? { ok: true } : r;
+  },
   // When `label` was last added: the issue's label events, oldest first, so the newest are on the last page.
   labeledAt: async ({ repo, number, label }) => {
     const path = `repos/${repo}/issues/${Number(number)}/events?per_page=100`;
@@ -6557,6 +6581,33 @@ const automationHost = {
     return { ok: true, at };
   },
 };
+/** The pictures of an issue and its comments, downloaded for an automation's run (src/core/automation-images.mjs): read
+ *  with GitHub's `full` media type, whose body_html carries the short-lived signed links of a private repository's
+ *  attachments, and fetched at once, under the instance's outbound policy. The files land in a temp folder the run's
+ *  start copies them from (invokeStartRun's extrasFiles); `cleanup` removes it. */
+async function automationIssuePictures({ repo, number }) {
+  const issue = await ghApi({ repo, path: `repos/${repo}/issues/${Number(number)}`, accept: 'application/vnd.github.full+json' });
+  if (!issue.ok) return { files: [], skipped: [], cleanup: () => {} };
+  const sources = [{ from: 'the issue', html: issue.json?.body_html || '' }];
+  const path0 = `repos/${repo}/issues/${Number(number)}/comments?per_page=100`;
+  let c = await ghApi({ repo, path: path0, accept: 'application/vnd.github.full+json' });
+  const last = c.ok ? /[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(String(c.link || ''))?.[1] : null;
+  if (last && Number(last) > 1) c = await ghApi({ repo, path: `${path0}&page=${Number(last)}`, accept: 'application/vnd.github.full+json' });
+  for (const x of c.ok && Array.isArray(c.json) ? c.json : []) {
+    if (x?.body_html) sources.push({ from: `a comment by @${x.user?.login || 'unknown'}`, html: x.body_html });
+  }
+  const policy = readEgressPolicy(process.env);
+  const got = await downloadIssueImages(sources, { fetch, allowHost: (host) => egressDecide(host, policy).ok });
+  if (!got.images.length) return { files: [], skipped: got.skipped, cleanup: () => {} };
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'worca-issue-pictures-'));
+  const files = [];
+  for (const img of got.images) {
+    const p = path.join(dir, img.name);
+    await fsp.writeFile(p, img.bytes, { mode: 0o600 });
+    files.push({ name: img.name, path: p, sha256: img.sha256, from: img.from });
+  }
+  return { files, skipped: got.skipped, cleanup: () => fsp.rm(dir, { recursive: true, force: true }).catch(() => {}) };
+}
 /** Triage's one cheap model call (the Smart run naming model: the Models page's Run naming pick, else the cheapest
  *  ready Claude model at its lowest effort). Recorded as utility spend `triage`: never billed to a run. Null when the
  *  total budget is spent or the model gives no usable answer; the engine then proposes a root-cause plan as before. */
@@ -6593,8 +6644,8 @@ const automations = createAutomationEngine({
   ensureTemplate: (action, { triage = null, approved = false } = {}) => ensureAutomationTemplate(
     action === 'propose' && triage === 'feature' ? 'planOnly' : action === 'fix' && approved ? 'approvedFix' : TEMPLATE_FOR_ACTION[action] || 'fix'),
   classify: automationClassify,
-  startRun: async (body, { startedBy, trigger }) => {
-    const out = await invokeStartRun(body, null, { startedBy, automation: true });
+  startRun: async (body, { startedBy, trigger, extrasFiles = null }) => {
+    const out = await invokeStartRun(body, null, { startedBy, automation: true, extrasFiles });
     if (out.status === 200 && out.body?.runId) {
       const entry = runs.get(out.body.runId);
       if (entry) entry.automationTrigger = trigger;
@@ -6624,6 +6675,8 @@ const automations = createAutomationEngine({
     if (runId) await stopRun(runId, 'automation');
   },
   planText: automationPlanText,
+  resultText: automationPlanText,   // a triage round's comment: the run's newest plan document
+  issuePictures: ({ repo, number }) => (forgeOfRepo(repo) === 'github' ? automationIssuePictures({ repo, number }) : null),
   reviews: (pipelineId) => readPipelineExtras(pipelineId).reviews.filter((r) => r.kind === 'impl' || r.kind === 'impl-review' || !r.kind),
   openDraftPr: (pipelineId) => automationDraftPr(pipelineId),
   workspaceMembers: (id) => automationWorkspaceMembers(id),
