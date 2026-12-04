@@ -11,6 +11,10 @@
 - The built-in plugin marketplace moves with the repo. Plugins installed from it keep their update notices.
 - To check an image signature, accept both repositories: see [Verify](docs/docker.md).
 
+### Outbound network policy: plain-HTTP hosts reachable again on Node 24
+
+- **Under `WORCA_EGRESS_MODE=allow` or `block`, an allowed `http://` host (the credential broker's private URL, `ANTHROPIC_BASE_URL=http://broker.example.internal:8080/p/anthropic`) answered every agent with `502 bad gateway: <host> did not answer`**, while `https://` hosts and Worca's own calls to the same broker worked. On a Node with `http.setGlobalProxyFromEnv` (the image's Node 24) Worca installs `HTTP_PROXY` as its process-wide proxy, and that is the policy proxy itself: its plain-HTTP relay went back into the proxy instead of to the host, looping until the connection limit. The proxy now relays through its own agent and never the process-wide one. The policy is unchanged: a host off the list still gets `403`. A new image is enough; no setting changes. See [Outbound network policy](docs/remote-access.md#outbound-network-policy-hosting-platform).
+
 ### Set up any chat engine from Chat
 
 - **Every chat engine has its own setup dialog now**, not only Claude Code. In Chat's model picker, the row of an engine that is not installed here (under **More harnesses**, or the whole menu when the button says **Set up a harness**) opens that engine's setup dialog: **Connect OpenAI Codex**, **Connect GitHub Copilot CLI**, **Connect Gemini CLI**, **Connect Goose**, **Connect OpenCode**, **Connect Qwen Code**, and **Connect Claude Code** as before. It used to open that engine's section of the docs in a new tab.
