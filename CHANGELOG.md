@@ -11,6 +11,12 @@
 - The built-in plugin marketplace moves with the repo. Plugins installed from it keep their update notices.
 - To check an image signature, accept both repositories: see [Verify](docs/docker.md).
 
+### Git automations: a rule that answers with one comment and labels
+
+- **New rule: run a workflow → one comment and labels** (`action: "triage"`). The workflow's result is posted as one issue comment, and its abstract values (`status: needs-info`, `size: M`, in a fenced `worca-triage` block) become labels. No branch, no pull request, and `/worca approve` does nothing on its issues. With re-runs on comments, each round is one more comment. Without a workflow of its own the rule uses the ready-made **Issue → triage comment and labels**. See [Comment and labels](docs/git-automations.md#comment-and-labels).
+- **The rule maps values to your label names** (`options.labelMap`, e.g. `needs-info → "status: needs clarification"`), so no repository's label names live in a workflow. **Label groups** (`options.labelGroups`, e.g. `status: `, `size: `) keep one label per group on an issue. Missing labels are created where the credential allows (`options.createLabels`). **Skip issues with these labels** is now in the Add rule dialog.
+- **Pictures in private repositories**: Worca reads issues and comments in GitHub's `full` form, downloads the pictures' short-lived signed links at once (GitHub's attachment hosts only, at most 10, 5 MB each, PNG, JPEG, GIF or WebP, under the instance's outbound policy) and attaches them to the run. A link that has expired, or an issue opened from the command line (no uploads), gives a run without pictures; the task says so. See [Pictures in issues](docs/git-automations.md#pictures-in-issues).
+
 ### Git automations: issue comments start another round, after a quiet time
 
 - **A "run a workflow" rule on new issues can re-run on comments** (`options.comments`). A new comment by a trusted author (OWNER, MEMBER or COLLABORATOR, or a login the rule trusts) on an issue the rule has already run starts another round of the rule (an issue skipped before any run, for example from an untrusted author, still needs the trigger label). Worca's own comments, other people's comments and `/worca approve` never count, and skip labels still win. Works from the webhook and from polling, which reads new issue comments from a cursor of its own. See [Comments and debounce](docs/git-automations.md#comments-and-debounce).
