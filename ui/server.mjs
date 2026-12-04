@@ -5479,7 +5479,7 @@ function resumeRun(pipelineId, opts = {}) { return heldStops.claimed(pipelineId,
     throw new ResumeError(409, { error: 'pipeline is archived' });
   } const pre = budgetStatus(), capHit = pre.pipelineLimitUsd != null && Number(saved.row.total_cost_usd || 0) >= pre.pipelineLimitUsd && ignoreCostCap !== true && !readCostCapOverride(pipelineId); const held = pre.blocked || capHit ? null : heldStops.holdResume(pipelineId, opts, ticket); if (held) return held; const waits = pre.blocked || capHit ? null : await heldStops.takeInBeforeResume(pipelineId, opts); if (waits) return waits;   // small runs slice 7 (D3): before any write; a cost refusal answers now; slice 3 (A5): a take-in clash refuses here
   // No graph re-validation on RESUME, on purpose: _restoreFromResumePoint never
-  // reads the workflow row — the frozen manifest supplies topology and port
+  // reads the workflow row (beyond the agent nodes' time limits) — the frozen manifest supplies topology and port
   // identity (resolvedFromManifest: snapshot wins), so a template that drifted
   // while the run sat paused cannot strand it. A vanished agent KEY is the one
   // resume-time hazard, and _preflightAgentKeys already refuses it (§9.4).
