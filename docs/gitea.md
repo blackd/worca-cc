@@ -42,6 +42,8 @@ credential for its own host, one call at a time; agents never get it, in any gua
 - **"Ready to merge" and "Review required"** on the pull request row. Branch protection is not
   readable without admin rights, so the row shows checks, conflicts and *Changes requested* only.
 - **Chat chips** for pull request links on these hosts.
+- **Very busy repositories.** On Gitea, Worca finds a branch's pull request among the 200 most recently
+  updated ones, and on both hosts it reads a failed job's log only from the 150 newest Actions runs.
 - **An issues task source.** Use a plugin that speaks the instance's API, if you have one.
 - **Marketplace publish.** It is refused with *Gitea marketplaces are not supported yet: publish to
   a GitHub or Azure DevOps marketplace*. A plugin marketplace on a listed host that you install with
