@@ -45759,6 +45759,8 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         { id: 'labelGroups', label: 'Label groups, one label each', placeholder: 'status:; size:', hint: 'Prefixes separated by ;. Setting a label of a group removes the others of that group.' },
         { id: 'triggerLabel', label: 'Trigger label', value: 'worca', hint: 'A maintainer adds it to let an outsider\'s issue start. Empty: outsiders never start one.' },
         { id: 'allowLogins', label: 'Also trust these logins', placeholder: 'octocat' },
+        { id: 'untrustedLabels', label: 'Only with the trigger label when labelled', placeholder: 'source: end users',
+          hint: 'Comma separated. An issue with one of them starts only once a maintainer adds the trigger label, whoever opened it.' },
         { id: 'dailyRuns', label: 'Runs per day', value: String(lim.dailyRuns ?? 10) },
         { id: 'maxCostUsd', label: 'Cost cap per run (USD)', value: String(lim.maxCostUsd ?? 5) },
         { id: 'maxConcurrent', label: `Runs at a time in ${where}`, value: String(lim.maxConcurrent ?? 1) }] });
@@ -45775,7 +45777,8 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
       const res = await mcpApi('POST', '/api/automations/rules', { ...target, event, action,
         ...(action === 'run' || (action === 'triage' && v.workflowId !== 'wf_default') ? { workflowId: v.workflowId } : {}),
         options,
-        filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins },
+        filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins,
+          untrustedLabels: v.untrustedLabels },
         limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent } });
       fail(res, 'Could not add the rule');
       await reload();
