@@ -19,6 +19,10 @@
 - The built-in plugin marketplace moves with the repo. Plugins installed from it keep their update notices.
 - To check an image signature, accept both repositories: see [Verify](docs/docker.md).
 
+### Git automations: labels that need the trigger label
+
+- **New rule setting: Only with the trigger label when labelled** (`filter.untrustedLabels`). An issue or PR with one of these labels starts only once a maintainer adds the rule's trigger label, even when a collaborator opened it. Useful for reports a tool files under a maintainer's account. Activity shows such an item as skipped, "it has a label that needs the trigger label", and adding the label starts it on the next poll. Skip labels still win over the trigger label, and comment rounds run only while the trigger label is on the item.
+
 ### Git automations: the trigger label starts an earlier issue
 
 - **Add the rule's trigger label to an issue from before the rule, or from while Worca was off, and the rule starts it.** It used to be skipped for its age with no way to start it. The label must be added after the rule was turned on (Worca reads the issue's label events); a label already on the issue starts nothing. The issue then gets the normal first look: skip labels still win, a debounce counts from the label, and the rule's limits apply, so labelling many old issues queues them under the daily cap. It starts once. Issues only, not pull requests. See [Delivery](docs/git-automations.md#delivery).
