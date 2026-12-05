@@ -69,16 +69,16 @@ stands in for the model.
 workflow, or run a workflow that answers with one comment and labels, see [Comment and labels](#comment-and-labels)),
 and optionally:
 
-- **Only with these labels** — the issue or PR must carry one of them.
-- **Skip issues with these labels** (`filter.excludeLabels`, up to 20) — any one of them stops the rule, for example an
+- **Only with these labels**: the issue or PR must carry one of them.
+- **Skip issues with these labels** (`filter.excludeLabels`, up to 20): any one of them stops the rule, for example an
   "in progress" status label a person sets while they work on the issue.
-- **Trigger label** (default `worca`) — see below.
-- **Also trust these logins** — people who are not collaborators but may start runs.
-- **Limits** — runs per day (default 10), a cost cap per run (default $5) and how many event runs may
+- **Trigger label** (default `worca`): see below.
+- **Also trust these logins**: people who are not collaborators but may start runs.
+- **Limits**: runs per day (default 10), a cost cap per run (default $5) and how many event runs may
   run at once in the project (default 1).
-- **Re-run on comments** (`options.comments`, "Issue opened" rules that run a workflow) — a trusted author's new comment
+- **Re-run on comments** (`options.comments`, "Issue opened" rules that run a workflow): a trusted author's new comment
   starts another round. See [Comments and debounce](#comments-and-debounce).
-- **Wait for quiet** (`options.debounceMinutes`, 0 to 60) — an issue starts only after that many minutes without new
+- **Wait for quiet** (`options.debounceMinutes`, 0 to 60): an issue starts only after that many minutes without new
   activity. The default is 3 minutes for a rule that re-runs on comments and none for any other rule.
 
 Each switch and each rule shows its limits on a line of their own. **Edit limits** changes them: on every rule, and
