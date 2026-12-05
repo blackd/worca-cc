@@ -150,6 +150,15 @@ test('setup without prompts: every answer from flags or the environment; a missi
 
     assert.match((await planSetup({ body: '', env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, flags: { gitHost: 'gitlab.com' } })).error, /--git-host must be/);
     assert.match((await planSetup({ body: '', env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, flags: { noProxy: true, allow: 'bad host' } })).error, /not a host name/);
+    // A per-host Gitea or Forgejo token in forges.env counts as the git token; one with no value does not.
+    const forges = (forgesBody) => planSetup({ body: '', forgesBody, env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, flags: { noProxy: true } });
+    const perHost = await forges('WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG=abc\n');
+    assert.equal(perHost.error, undefined);
+    assert.ok(!perHost.entries.some((e) => e.key === 'GH_TOKEN') && !perHost.notes.some((x) => /no git token/.test(x)));
+    assert.ok((await forges('WORCA_FORGEJO_WRITE_TOKEN_GIT_EXAMPLE_ORG=\n')).notes.some((x) => /no git token/.test(x)));
+    // .env is where they are written; worca container up copies them into forges.env.
+    const inEnv = await planSetup({ body: 'WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG=abc\n', env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, flags: { noProxy: true } });
+    assert.ok(!inEnv.notes.some((x) => /no git token/.test(x)));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -15,7 +15,7 @@ import { resolve, join } from 'node:path';
 import process from 'node:process';
 
 import { DEFAULT_ALLOW } from '../core/egress-proxy.mjs';
-import { dotenvValue, isLoopbackProxy, boxProxyEnv, gitConfigValue, composeValue } from './container.mjs';
+import { dotenvValue, isLoopbackProxy, boxProxyEnv, gitConfigValue, composeValue, PER_HOST_TOKEN_KEY } from './container.mjs';
 import { readHidden } from './proxy.mjs';
 
 /** The overlays after compose.yml, in order. compose.ca.yml (with a CA) goes after `hardened`, compose.proxy.yml last. */
@@ -246,13 +246,17 @@ export function terminalAsk({ input = process.stdin, output = process.stderr } =
   };
 }
 
+/** True when an env file's text sets a per-host Gitea or Forgejo token to a value. */
+const hasPerHostToken = (text) => [...String(text || '').matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)]
+  .some((m) => PER_HOST_TOKEN_KEY.test(m[1]) && !!envValue(text, m[1]));
+
 /**
  * Work out what .env needs and ask only for what is missing.
- * @param {{body: string, flags: object, env: object, ask: Function|null, gitConfig: (k: string) => string,
+ * @param {{body: string, forgesBody?: string, flags: object, env: object, ask: Function|null, gitConfig: (k: string) => string,
  *   detectProxy: () => string, random?: () => string, exists?: Function}} o  `ask` null: never prompt
  * @returns {Promise<{entries: {key: string, value: string, note: string}[], notes: string[], error?: string}>}
  */
-export async function planSetup({ body, flags = {}, env = {}, ask = null, gitConfig = () => '', detectProxy = () => '',
+export async function planSetup({ body, forgesBody = '', flags = {}, env = {}, ask = null, gitConfig = () => '', detectProxy = () => '',
   random = () => randomBytes(32).toString('base64url'), exists = existsSync }) {
   const has = (k) => !!envValue(body, k);
   const entries = [];
@@ -278,7 +282,8 @@ export async function planSetup({ body, flags = {}, env = {}, ask = null, gitCon
   let host = String(flags.gitHost || '').trim().toLowerCase();
   host = GIT_ALIASES[host] || host;
   if (host && !GIT_HOSTS[host]) return { entries, notes, error: `--git-host must be github.com, dev.azure.com, bitbucket.org or codeberg.org (another host: set its token in .env and add it with --allow)` };
-  const tokenSet = GIT_TOKEN_VARS.some(has);
+  const tokenSet = GIT_TOKEN_VARS.some(has) || hasPerHostToken(body) || hasPerHostToken(forgesBody)
+    || Object.keys(env).some((k) => PER_HOST_TOKEN_KEY.test(k) && String(env[k]).trim());
   if (!tokenSet) {
     if (!host) { host = (await askLine('Git host (github.com, dev.azure.com, bitbucket.org or codeberg.org)', 'github.com')).toLowerCase(); host = GIT_ALIASES[host] || host; }
     if (!GIT_HOSTS[host]) return { entries, notes, error: `git host ${host}: the setup knows github.com, dev.azure.com, bitbucket.org and codeberg.org` };
@@ -521,12 +526,14 @@ export async function hardenedBefore({ a, dir, exec, bin, out, c, fail, env, set
   }
   const envFile = join(dir, '.env');
   const body = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
+  const forgesFile = join(dir, 'forges.env');
+  const forgesBody = existsSync(forgesFile) ? readFileSync(forgesFile, 'utf8') : '';
   const interactive = !flags.yes && !!stdin?.isTTY;
   const ask = askOverride !== undefined ? askOverride : (interactive ? terminalAsk({ input: stdin }) : null);
   const gitConfig = (k) => gitConfigValue(exec, k);
   let plan;
   try {
-    plan = await planSetup({ body, flags, env, ask, gitConfig, detectProxy: () => detectProxy({ env, settings, login }) });
+    plan = await planSetup({ body, forgesBody, flags, env, ask, gitConfig, detectProxy: () => detectProxy({ env, settings, login }) });
   } catch (e) {
     fail(e && e.code === 'ABORT_ERR' ? 'cancelled; nothing was written' : `the setup stopped: ${e && e.message ? e.message : e}`);
     return e && e.code === 'ABORT_ERR' ? 130 : 1;

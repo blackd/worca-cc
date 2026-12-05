@@ -203,9 +203,12 @@ open pull requests on `bitbucket.org`. `compose.yml` passes these four through. 
 
 `WORCA_GITEA_HOSTS` and `WORCA_FORGEJO_HOSTS` in `.env` name your instances, and one token per host,
 `WORCA_GITEA_TOKEN_<HOST>` (or a read/write pair), lets Worca clone, fetch, push and open pull requests
-there. `compose.yml` passes the two lists and the Codeberg variables through; the per-host tokens are named
-after the host, so they cannot be listed in `compose.yml` and reach the container through `.env`
-(compose's `env_file`). Codeberg needs `WORCA_CODEBERG_TOKEN` only. With the egress overlay, add every
+there. `compose.yml` passes the two lists and the Codeberg variables through. The per-host tokens are named
+after the host, so they cannot be listed in `compose.yml`. Put them in `.env` with the rest: `worca container up`
+copies them into `forges.env` next to `compose.yml` (mode 0600) on every start, and compose reads that file as
+the container's `env_file`. If you run `docker compose` yourself, write `forges.env` by hand and keep it to
+these tokens, since every line of it enters Worca's container. This needs Docker Compose 2.24 or newer.
+Codeberg needs `WORCA_CODEBERG_TOKEN` in `.env` only. With the egress overlay, add every
 listed host (and `codeberg.org`) to `WORCA_EGRESS_ALLOW`. Scopes, the suffix rule and limits:
 [Gitea and Forgejo](gitea.md), [Codeberg](codeberg.md).
 
