@@ -268,10 +268,7 @@ elif [ -n "${WORCA_BB_TOKEN:-}" ]; then
   log "Bitbucket: one token for clone, push and PRs, per call"
 fi
 if [ -n "${WORCA_GITEA_HOSTS:-}" ]; then
-  log "Gitea: hosts ${WORCA_GITEA_HOSTS}, one token per host (WORCA_GITEA_TOKEN_<HOST>), per call"
-fi
-if [ -n "${WORCA_FORGEJO_HOSTS:-}" ]; then
-  log "Forgejo: hosts ${WORCA_FORGEJO_HOSTS}, one token per host (WORCA_FORGEJO_TOKEN_<HOST>), per call"
+  log "Gitea and Forgejo: hosts ${WORCA_GITEA_HOSTS}, one token per host (WORCA_GITEA_TOKEN_<HOST>), per call"
 fi
 if [ -n "${WORCA_CODEBERG_READ_TOKEN:-}${WORCA_CODEBERG_WRITE_TOKEN:-}" ]; then
   log "Codeberg: split read/write tokens, per call"

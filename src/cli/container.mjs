@@ -349,7 +349,7 @@ export function ensureEgressSecret(dir, { random = () => randomBytes(32).toStrin
 }
 
 /** The variables compose.yml cannot list: one Gitea or Forgejo token per host. */
-export const PER_HOST_TOKEN_KEY = /^WORCA_(?:GITEA|FORGEJO)_(?:READ_|WRITE_)?TOKEN_[A-Z0-9_]+$/;
+export const PER_HOST_TOKEN_KEY = /^WORCA_GITEA_(?:READ_|WRITE_)?TOKEN_[A-Z0-9_]+$/;
 const FORGES_MARK = '# Written by worca container from the per-host tokens in .env and the shell. Edit those, not this file.';
 
 /** The variable names .env sets. */

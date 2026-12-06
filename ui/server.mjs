@@ -439,6 +439,7 @@ import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automa
 import { forkRefusal, workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
 import { forkRefusal as bitbucketForkRefusal } from '../src/core/pr/bitbucket.mjs';
 import { familyForkRefusals, logFamilyCredentialWarnings } from '../src/core/pr/family.mjs';
+import { watchHosts } from '../src/core/gitea-hosts.mjs';
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { workspaceMembers as prStateMembers, memberPrTarget, relatedPrsBlock, withRelatedPrsBlock, openWorkspaceRunPrs, createPrWithDraftRetry } from '../src/core/workspace-prs.mjs';
@@ -5214,7 +5215,7 @@ async function watchShipped(pairs, repoDir, actor) {
 
 // ── One ship flow (slice 2): a Run-after chain ships through Create PR ───────────────────────────────────────────
 const CHAIN_SHIPPING = new Set();   // chain ids with a ship in flight
-const NO_PR_HOST = 'No pull request host is available: install the GitHub CLI (gh), or set a token: WORCA_ADO_TOKEN (Azure DevOps), WORCA_BB_TOKEN (Bitbucket), WORCA_CODEBERG_TOKEN (Codeberg), WORCA_GITEA_TOKEN_<HOST> or WORCA_FORGEJO_TOKEN_<HOST> for a host listed in WORCA_GITEA_HOSTS or WORCA_FORGEJO_HOSTS';
+const NO_PR_HOST = 'No pull request host is available: install the GitHub CLI (gh), or set a token: WORCA_ADO_TOKEN (Azure DevOps), WORCA_BB_TOKEN (Bitbucket), WORCA_CODEBERG_TOKEN (Codeberg), or WORCA_GITEA_TOKEN_<HOST> for a Gitea or Forgejo host listed in WORCA_GITEA_HOSTS';
 const livePr = (pid) => { const pr = readPrState(pid); return !!(pr && pr.url && pr.state !== 'CLOSED'); };
 /** After a chain or group ship, done or stopped part-way: Watch PR on each PR it made (when asked), then repaint. */
 function settleShipped(opened, watch, actor) {
@@ -10807,6 +10808,8 @@ if (isMain) {
       console.log(`[worca-ui] remote access on for ${REMOTE_ACCESS.allowedHosts.join(', ')}; ${who}`);
     }
     logFamilyCredentialWarnings((w) => console.warn(`[worca-ui] ${w}`));   // a host-less or unlisted-host token, by name
+    // Which of WORCA_GITEA_HOSTS runs Gitea and which Forgejo: asked now, and again every two minutes while one gives no answer.
+    watchHosts({ log: (w) => console.warn(`[worca-ui] ${w}`) }).catch(() => {});
     uiControl.token = UI_TOKEN;   // one per-boot token: shutdown, and API calls from this box (G1)
     uiControl.onShutdown = shutdown;
     uiControl.startedAt = new Date().toISOString();

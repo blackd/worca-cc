@@ -5,6 +5,7 @@ import { isAzureHost, parseAzurePath, parseAzurePrUrl, parseAzureWorkItemUrl } f
 import { parseBitbucketIssueUrl, parseBitbucketPrUrl } from '../shared/bitbucket-remote.mjs';
 import { isGiteaHost, parseGiteaHosts, parseGiteaIssueUrl, parseGiteaPrUrl } from '../shared/gitea-remote.mjs';
 import { isCodebergHost, parseCodebergIssueUrl, parseCodebergPrUrl } from '../shared/codeberg-remote.mjs';
+import { flavourOf } from './gitea-flavour.mjs';
 
 export const FORGE_LABEL = Object.freeze({ github: 'GitHub', azure: 'Azure DevOps', bitbucket: 'Bitbucket', gitea: 'Gitea', forgejo: 'Forgejo', codeberg: 'Codeberg' });
 export const FAMILY_FORGES = Object.freeze(['gitea', 'forgejo', 'codeberg']);
@@ -13,9 +14,11 @@ export const isFamilyForge = (f) => FAMILY_FORGES.includes(f);
  *  GitHub "Closes" lines skip them. */
 export const REST_PR_FORGES = Object.freeze(new Set(['azure', 'bitbucket', ...FAMILY_FORGES]));
 
-// Gitea and Forgejo have no fixed host: the lists are read per call so a test (or a reload) can change them.
-const giteaHosts = () => parseGiteaHosts(process.env.WORCA_GITEA_HOSTS);
-const forgejoHosts = () => parseGiteaHosts(process.env.WORCA_FORGEJO_HOSTS);
+// Gitea and Forgejo have no fixed host: WORCA_GITEA_HOSTS lists both, read per call, and each host's flavour is what
+// worca learned by asking it (gitea-flavour.mjs). One not identified yet counts as Gitea here.
+const listed = () => parseGiteaHosts(process.env.WORCA_GITEA_HOSTS);
+const forgejoHosts = () => listed().filter((h) => flavourOf(h) === 'forgejo');
+const giteaHosts = () => listed().filter((h) => flavourOf(h) !== 'forgejo');
 /** The family forge of a PR URL: Codeberg first, then the Forgejo list, then the Gitea list. */
 function familyPr(url) {
   const cb = parseCodebergPrUrl(url);

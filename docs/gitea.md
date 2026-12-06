@@ -25,8 +25,8 @@ credential for its own host, one call at a time; agents never get it, in any gua
 
 ## What does not work (yet)
 
-- **Hosts that are not listed.** A remote on a host missing from `WORCA_GITEA_HOSTS` and
-  `WORCA_FORGEJO_HOSTS` is plain git to Worca: push and fetch use the machine's own credentials,
+- **Hosts that are not listed.** A remote on a host missing from `WORCA_GITEA_HOSTS` is plain git
+  to Worca: push and fetch use the machine's own credentials,
   and there is no Create PR for it. Worca cannot tell a Gitea instance from any other host without
   being told.
 - **A web or API port other than 443.** The instance has to answer on `https://<host>/`. An ssh
@@ -56,16 +56,15 @@ credential for its own host, one call at a time; agents never get it, in any gua
 
 ## Setup
 
-1. **List your instances.** Host names only, comma-separated, no scheme, port or path. A host goes
-   in the list of the software it runs:
+1. **List your instances.** Host names only, comma-separated, no scheme, port or path. Gitea and
+   Forgejo instances go in the same list:
 
    | Variable | Meaning |
    | --- | --- |
-   | `WORCA_GITEA_HOSTS` | your Gitea instances, for example `git.example.org,gitea.lan` |
-   | `WORCA_FORGEJO_HOSTS` | your Forgejo instances |
+   | `WORCA_GITEA_HOSTS` | your Gitea and Forgejo instances, for example `git.example.org,forge.example.org` |
 
-   The two lists differ in how Worca reads Actions runs and replies on review threads. A Forgejo
-   host put in the Gitea list still opens pull requests, but Watch PR reads its builds wrongly.
+   Worca finds out which of the two each host runs by asking it
+   ([below](#how-worca-tells-gitea-from-forgejo)).
 
 2. **Create a token per instance.** On the instance: your avatar → **Settings → Applications →
    Manage Access Tokens**. Grant **repository: Read and Write** and **issue: Read and Write** (reads
@@ -80,17 +79,15 @@ credential for its own host, one call at a time; agents never get it, in any gua
    | --- | --- |
    | `WORCA_GITEA_TOKEN_<HOST>` | one token for clone, fetch, push and pull requests on that host |
    | `WORCA_GITEA_READ_TOKEN_<HOST>`, `WORCA_GITEA_WRITE_TOKEN_<HOST>` | a read/write pair; either one switches that host to split mode. Reads use `READ` (else the single token), writes use `WRITE` (else the single token) |
-   | `WORCA_FORGEJO_TOKEN_<HOST>` and its `READ_` / `WRITE_` pair | the same for a Forgejo host |
 
    For example:
 
    ```
-   WORCA_GITEA_HOSTS=git.example.org,gitea.lan
+   WORCA_GITEA_HOSTS=git.example.org,gitea.lan,forge.example.org
    WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG=…
    WORCA_GITEA_READ_TOKEN_GITEA_LAN=…
    WORCA_GITEA_WRITE_TOKEN_GITEA_LAN=…
-   WORCA_FORGEJO_HOSTS=forge.example.org
-   WORCA_FORGEJO_TOKEN_FORGE_EXAMPLE_ORG=…
+   WORCA_GITEA_TOKEN_FORGE_EXAMPLE_ORG=…
    ```
 
    There is no token that applies to every host. A plain `WORCA_GITEA_TOKEN`, or a token whose
@@ -102,6 +99,27 @@ A listed host without a token is **not configured**: the Ship-it dialog says *Gi
 git.example.org has no token: set WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG where worca runs*, team
 metrics say *Merge dates for Gitea repositories on git.example.org need a token*, and clone works
 for public repositories only.
+
+## How Worca tells Gitea from Forgejo
+
+The two differ in how Worca reads Actions runs and replies on review threads, so it has to know
+which one a host runs. When the Worca server starts it asks every listed host, with that host's
+token when one is set: a host that answers `GET /api/forgejo/v1/version` is Forgejo, and one that
+does not but answers `GET /api/v1/version` is Gitea. The answers are kept in `gitea-hosts.json` in
+Worca's home folder, so a host that is down at the next start keeps what was learned. A host that
+moved from Gitea to Forgejo is picked up at the next start.
+
+Until a host has answered once, Worca makes no API call to it: no pull requests, no Watch PR, no
+merge dates. Clone, fetch and push work, with the host's token. Ship-it and the server log say why:
+
+| Message | What to do |
+| --- | --- |
+| *… has not been identified yet as Gitea or Forgejo: Worca could not reach it* | check the host name, and the egress allow-list in a container |
+| *… it answers only signed-in users and no token is set for it* | the instance requires sign-in: set `WORCA_GITEA_TOKEN_<HOST>` |
+| *… it refused the token set for it* | the token is wrong, expired or revoked |
+| *… it does not answer as Gitea or Forgejo* | the host runs something else |
+
+Worca asks again every two minutes until every listed host has answered.
 
 **Tokens expire or get revoked.** When one does, pushes and pull requests fail with *Gitea
 git.example.org refused the token (expired, revoked, or missing a scope)*, a missing scope answers

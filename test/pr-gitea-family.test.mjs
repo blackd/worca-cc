@@ -2,7 +2,7 @@
 // over an injectable fetch answering trimmed real captures (test/helpers/fake-gitea.mjs): create with the open-PR
 // recovery, view, find-by-branch, ready, close, comments, the metrics listing, the Watch PR snapshot and checks, the
 // failed build log and thread replies in each flavour, and the rule that a token never leaves its host.
-import { test, afterEach } from 'node:test';
+import { test, afterEach, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as gitea from '../src/core/pr/gitea.mjs';
 import * as forgejo from '../src/core/pr/forgejo.mjs';
@@ -12,6 +12,7 @@ import { collectTriggers, countsAsRequest } from '../src/core/pr-watch.mjs';
 import { FIX, res, fakeFetch, routesFor } from './helpers/fake-gitea.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { _testing as flavours } from '../src/core/gitea-flavour.mjs';
 
 const G = FIX.gitea; const F = FIX.forgejo;
 const HOST = 'pgit.example.org';
@@ -21,7 +22,7 @@ const API = `https://${HOST}/api/v1/repos/tests/worca-tests`;
 const PR = (n) => `https://${HOST}/tests/worca-tests/pulls/${n}`;
 // The fixtures were captured on tests/worca-tests (pgit) and mirinimi/worca-integration-test-repo (Codeberg): the
 // Gitea PR bodies name tests/worca-tests as their head repository, so REPO above is "ours" to the fork check.
-const FENV = { WORCA_FORGEJO_HOSTS: 'forge.example.org', WORCA_FORGEJO_TOKEN_FORGE_EXAMPLE_ORG: 'fj-tok' };
+const FENV = { WORCA_GITEA_HOSTS: 'forge.example.org', WORCA_GITEA_TOKEN_FORGE_EXAMPLE_ORG: 'fj-tok' };
 const FREPO = { host: 'forge.example.org', owner: 'mirinimi', repo: 'worca-integration-test-repo', forge: 'forgejo' };
 const FAPI = 'https://forge.example.org/api/v1/repos/mirinimi/worca-integration-test-repo';
 const FPR = (n) => `https://forge.example.org/mirinimi/worca-integration-test-repo/pulls/${n}`;
@@ -30,6 +31,9 @@ const CAPI = 'https://codeberg.org/api/v1/repos/mirinimi/worca-integration-test-
 const CPR = (n) => `https://codeberg.org/mirinimi/worca-integration-test-repo/pulls/${n}`;
 const use = (mod, routes) => { const f = fakeFetch(routes); mod._testing.setFetch(f); return f; };
 afterEach(() => { gitea._testing.reset(); forgejo._testing.reset(); codeberg._testing.reset(); gitInfo.reset(); });
+// What worca has learned about the listed hosts (gitea-flavour.mjs); new.example.org, used below, is not identified.
+before(() => flavours.remember({ [HOST]: 'gitea', 'git.example.org': 'gitea', 'forge.example.org': 'forgejo' }));
+after(() => flavours.reset());
 
 test('Gitea PR provider: create, view, find, ready, close, comment, listing', async () => {
   await checkRows([
@@ -125,6 +129,12 @@ test('Gitea PR provider: create, view, find, ready, close, comment, listing', as
       assert.deepEqual(await gitea.available({ host: HOST, env: ENV }), { ok: true });
       assert.match((await gitea.available({ host: 'git.example.org', env: ENV })).reason, /^Gitea host git\.example\.org has no token: set WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG/);
       assert.match((await gitea.available({ env: {} })).reason, /^Gitea is not configured/);
+      // A listed host worca has not identified: recognised, but no API call until it is.
+      const NEW = { WORCA_GITEA_HOSTS: 'new.example.org', WORCA_GITEA_TOKEN_NEW_EXAMPLE_ORG: 'tok' };
+      assert.match((await gitea.available({ host: 'new.example.org', env: NEW })).reason, /^new\.example\.org has not been identified yet as Gitea or Forgejo/);
+      const f = use(gitea, []);
+      await assert.rejects(gitea._testing.apiFetch('read', 'new.example.org', 'https://new.example.org/api/v1/repos/a/b', { env: NEW }), /has not been identified yet/);
+      assert.equal(f.calls.length, 0, 'nothing is sent to it');
       assert.deepEqual(await codeberg.available({ env: CENV }), { ok: true });
     } },
   ]);
@@ -243,7 +253,7 @@ test('Watch PR on the family: snapshot, checks, build log and replies in both fl
       assert.match(codeberg.forkRefusal({ name: 'origin' }), /^Codeberg pull requests between repositories/);
       assert.equal(await codeberg.viewPr({ prUrl: FPR(2) }), null, 'a Forgejo host is not Codeberg');
     }) },
-    { name: 'git-info dispatches a family PR URL to its binding', run: () => withEnv({ ...ENV, ...FENV }, async () => {
+    { name: 'git-info dispatches a family PR URL to its binding', run: () => withEnv({ ...ENV, ...FENV, WORCA_GITEA_HOSTS: `${HOST},forge.example.org` }, async () => {
       use(gitea, routesFor('gitea', API, { statuses: { [HEAD]: [] } }));
       const snap = await giWatch({ prUrl: PR(3) });
       assert.equal(snap.ok, true, snap.error); assert.equal(snap.pr.branch, 'feat/failing');

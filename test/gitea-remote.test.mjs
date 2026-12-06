@@ -7,10 +7,13 @@ import { CODEBERG_HOST, isCodebergHost, codebergPrUrl, parseCodebergPrUrl, parse
 import { parseRemoteUrl, forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, watchablePrUrl, linkTargetOf, remoteRepoSlug, sameRepo, familyForgeOfHost, isFamilyForge, FAMILY_FORGES, FORGE_LABEL } from '../src/core/forge.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { setFlavour, _testing as flavours } from '../src/core/gitea-flavour.mjs';
 
 const HOSTS = ['pgit.example.org', 'git.example.org'];
 const ID = { host: 'pgit.example.org', owner: 'tests', repo: 'worca-tests' };
-const LISTS = { WORCA_GITEA_HOSTS: 'pgit.example.org', WORCA_FORGEJO_HOSTS: 'forge.example.org' };
+// One list; which host runs what is what worca has learned (gitea-flavour.mjs).
+const LISTS = { WORCA_GITEA_HOSTS: 'pgit.example.org,forge.example.org' };
+const LEARNED = { 'pgit.example.org': 'gitea', 'forge.example.org': 'forgejo' };
 
 test('gitea-remote: host lists and PR URLs', async () => {
   await checkRows([
@@ -55,8 +58,12 @@ test('gitea-remote: host lists and PR URLs', async () => {
   ]);
 });
 
-test('forge: remotes and PR URLs resolve by the configured lists', () => withEnv(LISTS, async () => {
-  await checkRows([
+test('forge: remotes and PR URLs resolve by the configured list and the learned flavours', () => withEnv(LISTS, async () => {
+  flavours.remember(LEARNED);
+  try { await forgeRows(); } finally { flavours.reset(); }
+}));
+
+const forgeRows = () => checkRows([
     { name: 'every remote spelling of a listed host is one repository; a custom SSH port is dropped', run: () => {
       for (const u of ['https://pgit.example.org/tests/worca-tests.git', 'ssh://git@pgit.example.org:6370/tests/worca-tests.git', 'git@pgit.example.org:tests/worca-tests.git']) {
         assert.deepEqual(parseRemoteUrl(u), ID, u);
@@ -97,8 +104,10 @@ test('forge: remotes and PR URLs resolve by the configured lists', () => withEnv
       for (const bad of ['https://other.example.org/a/b/pulls/4', 'https://other.example.org/a/b/issues/4', 'https://pgit.example.org/tests/worca-tests',
         'http://codeberg.org/A/B/issues/5']) assert.equal(linkTargetOf(bad), null, bad);
     } },
-    { name: 'a host listed under both forges is Forgejo (its list wins)', run: () => withEnv({ WORCA_GITEA_HOSTS: 'forge.example.org' }, () => {
-      assert.equal(forgeOf(parseRemoteUrl('https://forge.example.org/a/b.git')), 'forgejo');
+    { name: 'a listed host not identified yet counts as Gitea; once learned to be Forgejo it is Forgejo', run: () => withEnv({ WORCA_GITEA_HOSTS: 'new.example.org' }, () => {
+      assert.equal(forgeOf(parseRemoteUrl('https://new.example.org/a/b.git')), 'gitea');
+      setFlavour('new.example.org', 'forgejo');
+      assert.equal(forgeOf(parseRemoteUrl('https://new.example.org/a/b.git')), 'forgejo');
+      assert.equal(forgeOfPrUrl('https://new.example.org/a/b/pulls/4'), 'forgejo');
     }) },
   ]);
-}));

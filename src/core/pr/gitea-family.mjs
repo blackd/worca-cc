@@ -6,6 +6,7 @@
 /** @typedef {import('./azure.mjs').PrCreateResult} PrCreateResult */
 import { giteaApiOrigin, giteaPrUrl, parseGiteaPrUrl } from '../../shared/gitea-remote.mjs';
 import { sameRepo } from '../forge.mjs';
+import { notIdentified } from '../gitea-hosts.mjs';
 
 export const FAMILY_TIMEOUT_MS = 20_000;
 const PAGE = 50;            // the default MAX_RESPONSE_ITEMS: a shorter page is the last one
@@ -37,7 +38,7 @@ export const FLAVOUR = Object.freeze({
  * `configured(env)` says whether any host has a token, `configureHint` completes the "not configured" messages and
  * `tokenName(host)` names the variable that would hold one host's token.
  */
-export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configured, configureHint, tokenName }) {
+export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configured, configureHint, tokenName, identified = () => true }) {
   let _fetch = (...a) => globalThis.fetch(...a);
   const _testing = {
     setFetch(fn) { _fetch = typeof fn === 'function' ? fn : (...a) => globalThis.fetch(...a); },
@@ -72,6 +73,7 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
    */
   async function apiFetch(role, host, url, { method = 'GET', body, env = process.env, text = false, timeoutMs = FAMILY_TIMEOUT_MS } = {}) {
     if (!hosts(env).includes(String(host).toLowerCase())) throw fail('failed', `${host} is not a ${label} host worca knows`);
+    if (!identified(host)) throw fail('failed', notIdentified(host));
     const auth = authHeader(role, host, env);
     if (!auth) throw fail('auth', `no ${label} credential for ${host}: ${configureHint}`);
     if (!String(url).startsWith(`${giteaApiOrigin(host)}/`)) throw fail('failed', `not a ${label} API URL on ${host}`);
@@ -122,6 +124,7 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
    *  without one, any listed host. */
   async function available({ host = null, env = process.env } = {}) {
     if (host) {
+      if (!identified(host)) return { ok: false, reason: notIdentified(host) };
       return authHeader('read', host, env) ? { ok: true }
         : { ok: false, reason: `${label} host ${host} has no token: set ${tokenName(host)} where worca runs` };
     }

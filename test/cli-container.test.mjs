@@ -589,15 +589,15 @@ test('syncForgesEnv: forges.env from the per-host tokens, the shell before .env;
     const file = join(dir, 'forges.env');
     const read = () => readFileSync(file, 'utf8').split('\n');
     writeFileSync(join(dir, '.env'), ['GH_TOKEN=gh', 'WORCA_GITEA_HOSTS=git.example.org', 'WORCA_CODEBERG_TOKEN=cb', 'WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG=from-env',
-      'export WORCA_FORGEJO_WRITE_TOKEN_FJ_EXAMPLE_ORG="a$b #c"', 'WORCA_GITEA_READ_TOKEN_EMPTY_ORG=', ''].join('\n'));
+      'export WORCA_GITEA_WRITE_TOKEN_FJ_EXAMPLE_ORG="a$b #c"', 'WORCA_GITEA_READ_TOKEN_EMPTY_ORG=', ''].join('\n'));
     assert.deepEqual(syncForgesEnv(dir, { env: {} }), { state: 'written', count: 2, skipped: [] });
     const [mark, ...lines] = read();
     assert.match(mark, /^# Written by worca container/);
-    assert.deepEqual(lines, ["WORCA_FORGEJO_WRITE_TOKEN_FJ_EXAMPLE_ORG='a$b #c'", "WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG='from-env'", ''],
+    assert.deepEqual(lines, ["WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG='from-env'", "WORCA_GITEA_WRITE_TOKEN_FJ_EXAMPLE_ORG='a$b #c'", ''],
       'only the per-host tokens, single-quoted so compose takes them literally; no other variable of .env');
     if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
     // The shell wins, as for compose: a value replaces .env's, an empty one drops the token; a quote cannot be written.
-    assert.deepEqual(syncForgesEnv(dir, { env: { WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG: 'from-shell', WORCA_FORGEJO_WRITE_TOKEN_FJ_EXAMPLE_ORG: '', WORCA_GITEA_TOKEN_Q_ORG: "it's" } }),
+    assert.deepEqual(syncForgesEnv(dir, { env: { WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG: 'from-shell', WORCA_GITEA_WRITE_TOKEN_FJ_EXAMPLE_ORG: '', WORCA_GITEA_TOKEN_Q_ORG: "it's" } }),
       { state: 'written', count: 1, skipped: ['WORCA_GITEA_TOKEN_Q_ORG'] });
     assert.deepEqual(read().slice(1), ["WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG='from-shell'", '']);
     // No token left: the generated file goes.
