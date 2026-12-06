@@ -2,8 +2,7 @@
 // is going and delivered once none is; a refusal changes nothing. Real DB (useTempHome); runs-map entries are stand-ins.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
@@ -19,9 +18,10 @@ import { createHeldStops } from '../src/core/shape/chain.mjs';
 import * as CHAIN from '../src/core/shape/chain.mjs';
 import { answeredRefusal, gateStop, heldRefusal, planStop } from '../src/shared/shape/run-stops.mjs';
 import { createNetworkWatch, NETWORK_ACTOR } from '../src/core/network-wait.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-held-stops-');
-const root = mkdtempSync(join(tmpdir(), 'worca-held-stops-proj-'));
+const root = tmpDir('worca-held-stops-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 
@@ -130,6 +130,30 @@ test('a second answer while one is held is refused (409) and changes nothing', (
     (err) => err.code === 'STOP_HELD' && err.status === 409 && err.message === heldRefusal(3));
   assert.deepEqual(e2.heldStop, before);
   assert.equal(answers.length, 0);
+});
+
+// ── Shaper small runs slice 8 (R-po-5, G11): what a held run reads, from the server's own slice ───────────────────
+test('R-po-5: a held run reads its answer and the run it continues after: "Answered · continues after run 17", plain "Answered · continues after Retry logic"', async () => {
+  const { runStatus } = await import('../src/shared/shape/run-status.mjs');
+  const stopWords = await import('../src/shared/shape/stop-description.mjs');
+  const live = liveSliceFrom({ runId: 'r9', status: 'running', pendingQuestion: { id: 'gate-w9-3', kind: 'gate', stop: STOP },
+    heldStop: { id: 'gate-w9-3', after: 17, payload: { decision: 'another' } } });
+  assert.deepEqual([live.stop.held, live.stop.after, live.stop.value], [true, 17, 'another'], 'the fixture: the server holds the answer');
+  const slice = { index: 2, state: 'questions', stop: live.stop };
+  assert.deepEqual(runStatus({ slice }), { word: 'Answered · continues after run 17', mark: 'after', heldAnswer: true });
+  assert.equal(typeof stopWords.plainRunNames, 'function', 'stop-description.mjs exports plainRunNames');
+  const names = stopWords.plainRunNames([{ position: 17, title: 'R-po-3 · Retry logic' }]);
+  const plain = runStatus({ slice, form: 'plain', names });
+  assert.equal(plain.word, 'Answered · continues after Retry logic');
+  assert.doesNotMatch(plain.word, /R-[a-z]+-\d+|run 17/, 'plain wording shows no id and no run number');
+});
+
+test('R-po-5: the server refuses a second answer in the held words: "it continues after run 17"', () => {
+  assert.equal(heldRefusal(17), 'this stop is already answered: it continues after run 17');
+  const { e2, held } = setup();
+  held.answer(e2, 'gate-w9-3', { decision: 'another' }, 'ann');
+  assert.throws(() => held.answer(e2, 'gate-w9-3', { decision: 'continue' }, 'bo'),
+    (err) => err.code === 'STOP_HELD' && err.message === 'this stop is already answered: it continues after run 3');
 });
 
 test('clear drops a held answer; deliver re-checks the question id', () => {
@@ -434,7 +458,7 @@ test('take-in (D14): "Change it" takes nothing in; "Keep it" on the same stop do
 }));
 
 test('take-in (R-arch-11): only a marked feature\'s stop with the flag on takes in; every other answer stays synchronous', async () => {
-  for (const [why, env, mark] of [['flag off', { WORCA_FLAGS: undefined }, true], ['unmarked', SMALL_ON, false]]) {
+  for (const [why, env, mark] of [['flag off', { WORCA_FLAGS: '-shaperSmallRuns' }, true], ['unmarked', SMALL_ON, false]]) {
     await withEnv(env, async () => {
       const w = takeSetup({ mark });
       assert.equal(w.held.answer(w.e2, 'gate-w9-3', { decision: 'continue' }, 'ann'), undefined, why);
@@ -567,9 +591,11 @@ test('s6: held answers on runs 5 and 3 deliver 3 then 5 and the label names run 
   markFeature(w.f.id);
   const { e3, e4, e5 } = heldFiveAndThree(w);
   assert.deepEqual(nextRuns(w), [3], 'only run 3 reads next');
-  assert.match(featureStateLine(featureView(w.f.id, { live: w.liveSliceOf })) || '', /next: run 3$/, 'the state line names run 3');
+  const line = () => featureStateLine(featureView(w.f.id, { live: w.liveSliceOf }));
+  assert.equal(line(), 'Run 4 of 5 · building', 'run 4 works: the state line says no next beside it');
   assert.deepEqual(answeredRuns(w), []);
   w.finish(e4);
+  assert.equal(line(), 'next: run 3', 'with no run working, the state line names run 3');
   await w.held.deliver();
   assert.deepEqual(answeredRuns(w), [3], 'run 3 goes on first');
   assert.equal(e5.heldStop?.after, 3, 'run 5 stays held behind run 3');
@@ -647,7 +673,7 @@ test('s6: a refused answer first in turn blocks nothing: the next held answer go
   assert.equal(e3.takeInRefused?.reason, REFUSED.reason);
 }));
 
-test('s6 flag off: held answers deliver in runs-map order', () => withEnv({ WORCA_FLAGS: undefined }, async () => {
+test('s6 flag off: held answers deliver in runs-map order', () => withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
   const w = setup(FIVE);
   markFeature(w.f.id);
   const { e3, e4 } = heldFiveAndThree(w);
@@ -894,8 +920,8 @@ test('s7: holdResume answers null (nothing held) with no resume dep, the flag of
     assert.equal(w.held.holdResume(pid, { by: 'ann' }), null, why);
     assert.equal(w.held.heldResumeOf(pid), null, why);
   };
-  await withEnv({ WORCA_FLAGS: undefined }, () => { const w = resumeWorld(); nothing(w, w.pids[6], 'flag off'); });
-  await withEnv({ WORCA_FLAGS: undefined }, () => {
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, () => { const w = resumeWorld(); nothing(w, w.pids[6], 'flag off'); });
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     const w = resumeWorld();
     w.finish(w.e4);                                   // run 4 done, still saving its work
     nothing(w, w.pids[6], 'flag off, a saving sibling');
@@ -933,7 +959,7 @@ test('s7 (D12): a resume asked again once its turn is due answers null and drops
 test('s7 (D13): with the flag off a left-over held resume is delivered with no turn check', async () => {
   let w = null;
   await withEnv(SMALL_ON, () => { w = resumeWorld(); assert.ok(w.held.holdResume(w.pids[6], { by: 'ann' })); });
-  await withEnv({ WORCA_FLAGS: undefined }, async () => {
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
     await w.held.deliver();
     assert.deepEqual(resumedRuns(w), [6], 'run 4 is still working');
     assert.equal(w.held.heldResumeOf(w.pids[6]), null);
@@ -976,7 +1002,7 @@ test('s7 (D11): of boot picks [6, 4] only run 4 stays a pick; run 6 is resumed l
   assert.deepEqual(w.resumed, [{ run: 6, pid: w.pids[6], opts: { by: 'ann', mock: true, heldDelivery: true } }]);
 }));
 
-test('s7 flag off: splitBootPicks returns every pick and holds nothing', () => withEnv({ WORCA_FLAGS: undefined }, () => {
+test('s7 flag off: splitBootPicks returns every pick and holds nothing', () => withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
   const w = resumeWorld({ paused: [3, 6] });
   const picks = [{ pipelineId: w.pids[6], by: 'ann', why: 'drain' }, { pipelineId: w.pids[3], by: 'bo', why: 'drain' }];
   assert.deepEqual(w.held.splitBootPicks(picks, { mock: false }), picks);
@@ -1141,7 +1167,7 @@ test("A1: neither the resumed run's own done entry nor another feature's saving 
 test('A1 flag off: a left-over held resume goes on while a finished run is still saving', async () => {
   let w = null;
   await withEnv(SMALL_ON, () => { w = resumeWorld(); assert.ok(w.held.holdResume(w.pids[6], { by: 'local' })); w.finish(w.e4); });
-  await withEnv({ WORCA_FLAGS: undefined }, async () => {
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
     await w.held.deliver();
     assert.deepEqual(resumedRuns(w), [6]);
   });
@@ -1272,7 +1298,7 @@ test('s8: flag off, and flag on with the feature unmarked → no resumeAfter in 
     assert.equal(viewSlice(marked, 6).resumeAfter, 4, 'positive control: marked, flag on');
     none(resumeWorld({ mark: false }), 'unmarked');
   });
-  await withEnv({ WORCA_FLAGS: undefined }, () => none(marked, 'flag off'));
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, () => none(marked, 'flag off'));
 });
 
 // ── Slice 3 (R-po-6): a clash on a resume holds the run (A5) ────────────────────────────────────────────────────────
@@ -1478,7 +1504,7 @@ test('A5: flag off, an unmarked feature, no feature or no resumeTakeIn dep never
     assert.deepEqual(w.checked || [], [], why);
     assert.equal(w.held.overlay(pid, null), null, why);
   };
-  await withEnv({ WORCA_FLAGS: undefined }, async () => { const w = checkedWorld(); await none(w, w.pids[6], 'flag off'); });
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, async () => { const w = checkedWorld(); await none(w, w.pids[6], 'flag off'); });
   await withEnv(SMALL_ON, async () => {
     const unmarked = checkedWorld({ mark: false });
     await none(unmarked, unmarked.pids[6], 'unmarked feature');
@@ -1550,7 +1576,7 @@ test('s16 D4, D11: flag off, no slice carries resumeRefused and the /slice answe
     assert.ok(viewSlice(refused.w, 6).resumeRefused, 'positive control: flag on');
     assert.ok(features.sliceOfPipeline(held.pids[6], { live: held.liveSliceOf }).heldResume, 'positive control: flag on');
   });
-  await withEnv({ WORCA_FLAGS: undefined }, () => {
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     const { w, pid } = refused;
     assert.equal('resumeRefused' in viewSlice(w, 6), false);
     assert.equal('resumeRefused' in sliceWords(w.f.id, { live: w.liveSliceOf }).get(6), false);

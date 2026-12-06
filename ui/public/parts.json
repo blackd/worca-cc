@@ -88,6 +88,9 @@
     "runs/running-detail-bar.css",
     "runs/running-detail-question.css",
     "runs/run-card.css",
+    "runs/run-line.css",
+    "runs/run-overview.css",
+    "runs/run-chrome.css",
     "runs/running-detail-tab.css",
     "shell/collapsible-sidebar.css",
     "shell/responsive-nav.css",
@@ -154,6 +157,7 @@
     "runs/smart-naming.css",
     "network-proxy/proxy-settings.css",
     "settings/away-screensaver.css",
+    "chat/chat-moments.css",
     "design/design.css",
     "chat/composer-bar.css",
     "chat/card-nesting.css"

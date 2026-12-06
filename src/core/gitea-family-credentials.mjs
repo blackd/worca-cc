@@ -10,6 +10,7 @@ import { flavourOf } from './gitea-flavour.mjs';
 import { stripGithubCredentials } from './github-credentials.mjs';
 import { stripAzureCredentials } from './azure-credentials.mjs';
 import { stripBitbucketCredentials } from './bitbucket-credentials.mjs';
+import { stripBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
 
 const PREFIXES = Object.freeze(['GITEA', 'CODEBERG']);
 const val = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -24,7 +25,7 @@ export function stripFamilyCredentials(env) {
 }
 
 /** The env of one git call minus every forge credential worca knows. */
-export const stripAllForgeCredentials = (env) => stripFamilyCredentials(stripBitbucketCredentials(stripAzureCredentials(stripGithubCredentials(env))));
+export const stripAllForgeCredentials = (env) => stripFamilyCredentials(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(stripGithubCredentials(env)))));
 
 /** The variable suffix of a host: pgit.example.org → PGIT_EXAMPLE_ORG. */
 export const hostSuffix = (host) => String(host).toUpperCase().replace(/[^A-Z0-9]/g, '_');

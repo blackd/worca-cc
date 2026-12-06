@@ -14,7 +14,7 @@
 
 import { getDb, prepare, tx } from './db.mjs';
 import { projectKey } from './store.mjs';
-import { AUTO_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
+import { AUTO_WORKFLOW_ID, shaperPickIds } from './graph/builtin-workflows.mjs';
 import { loadAgentRegistry, registryToSteps } from './agent-registry.mjs';
 import { EFFORTS, CODEX_EFFORTS, ALL_EFFORTS, MODEL_ENGINES, COPILOT_MODEL_PREFIX, prepareModelEnv, withTierModelEnv, withProviderModesOff, PROVIDER_MODE_ENV_KEYS, isSubagentModelValue, subagentModelIssue, BRIDGE_ROUTING_KEYS, bridgeExcludedTools, isTranslatedApi } from './model-env.mjs';
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
@@ -36,8 +36,8 @@ import { policyCatalogModels, teamDefault, cachedFieldsFor } from './policy/cach
 import { PREDEFINED_LIST_PRICES, CODEX_PRICES, codexCachedRate } from './list-prices.mjs';
 import { validateNightPatch } from './night/config.mjs';
 import { normalizeProjectActions, EMPTY_PROJECT_ACTIONS } from './actions/model.mjs';
-import { setCascadeModelOwnerReader, resolveSetting } from './settings-cascade.mjs';
-import { resolveRolePick, roleOf, projectRoles, setRoleModelOwnerReader, setRoleAuthReader } from './model-roles.mjs';
+import { setCascadeModelOwnerReader, stepSlotLayers } from './settings-cascade.mjs';
+import { projectRoles, setRoleModelOwnerReader, setRoleAuthReader, setRoleModelLabelReader, setRoleCatalogReader, stepRolePick } from './model-roles.mjs';
 
 /**
  * Recompute the agent step list FRESH from the layered registry (repo agents/ +
@@ -94,12 +94,20 @@ export { EFFORTS };
  * 2.1.293 — 2.1.292 serves it but warns "unrecognized_model" and caps the window
  * at 200k); nothing is renamed, and the Haiku 4.5 defaults (title model, broker
  * probe) stay put.
+ * Mythos 5.2 (`claude-mythos-5-2`) and Mythos 5.1 (`claude-mythos-5-1`) joined
+ * after Fable 5.1 on 2026-11-28: the same surface and prices as Fable 5.2 and 5.1,
+ * 1M-only with no `[1m]` twin (CLI 2.1.332's model table: window 1e6, native_1m);
+ * Fable 5.2 is 1M-only the same way.
+ * Anthropic serves them only to verified organizations, so a run on one fails at
+ * its first turn on any other account; no default points at them.
  */
 export const PREDEFINED_MODELS = [
   { id: 'claude-opus-5-5',        label: 'Opus 5.5',        efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-5',          label: 'Opus 5',          efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-fable-5-2',       label: 'Fable 5.2',       efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-fable-5-1',       label: 'Fable 5.1 (1M)',  efforts: ['medium', 'high', 'xhigh', 'max'] },
+  { id: 'claude-mythos-5-2',      label: 'Mythos 5.2',      efforts: ['medium', 'high', 'xhigh', 'max'] },
+  { id: 'claude-mythos-5-1',      label: 'Mythos 5.1',      efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-4-8',        label: 'Opus 4.8',        efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-4-8[1m]',    label: 'Opus 4.8 (1M)',   efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-4-7',        label: 'Opus 4.7',        efforts: ['medium', 'high', 'xhigh', 'max'] },
@@ -660,6 +668,10 @@ export async function listModels(projectDir) {
   return composeCatalog(customModels, { projectDir });
 }
 
+/** The project-less catalog (listModels('')), synchronously: what a sync reader such as the judge's followed model
+ *  checks against. */
+export function listModelsNow() { return composeCatalog([]); }
+
 /** A vault reference in a model's env, resolved as that env key's settings field ('' when it does not resolve). */
 function resolveModelEnvRef(value, key) {
   try { return resolveSettingsSecretSync(value, settingsSecretField('models', 'env', key)); } catch { return ''; }
@@ -748,7 +760,7 @@ export function resolveModelEnv(modelId, { tag } = {}) {
       // the person's own key for the plugin's slot (plugin-broker-slots.mjs).
       const { env, droppedSecrets } = flattenPluginModelEnv(pm, { withSecrets: !brokerEnabled() });
       for (const d of droppedSecrets) {
-        console.warn(`[worca] plugin "${pm.plugin}" model ${JSON.stringify(pm.id)}: dropping env ${d} — set it in the plugin's Model secrets`);
+        console.warn(`[worca] plugin "${pm.plugin}" model ${JSON.stringify(pm.id)}: dropping env ${d}; set it in the plugin's Model secrets`);
       }
       rawEnv = env;
       who = `${JSON.stringify(pm.id)} (plugin "${pm.plugin}")`;
@@ -846,15 +858,20 @@ export function engineOfModel(modelId, { projectDir = null } = {}) {
 setCascadeModelOwnerReader((id, { projectDir = null } = {}) => enginesOfModel(id, { projectDir }));
 // Roles check their model with the same reader (a role on a model a failed import never created falls back, D3).
 setRoleModelOwnerReader((id) => enginesOfModel(id));
-// #1450 D-n: helpers read Claude's sign-in synchronously from the role probe's memo; cold → 'unknown' → Worca default.
-setRoleAuthReader(() => roleAuthMemo?.state ?? 'unknown');
+// A stored getter-slot id (Run naming, Command summaries…) is checked for catalog membership with this reader.
+setRoleCatalogReader((id, engine) => catalogHasModel(id, { engine }));
+// #1450 D-n: helpers read Claude's sign-in synchronously from the role probe's memo; cold or expired → 'unknown', so
+// the next async job probes again (a stale 'signed-out' would keep refusing after the person signs in).
+setRoleAuthReader(() => (roleAuthMemo && Date.now() - roleAuthMemo.at < ROLE_AUTH_TTL_MS ? roleAuthMemo.state : 'unknown'));
+// Refusal lines name Worca's default by its catalog label.
+setRoleModelLabelReader((id) => modelLabelOf(id));
 
 /** Why a run-level model cannot run on `engine` (no harness of its connection is that engine), else null. */
 export function foreignRunModel(model, engine, projectDir = null) {
   const id = typeof model === 'string' ? model.trim() : '';
   const harnesses = id ? enginesOfModel(id, { projectDir }) : null;
   if (!harnesses || harnesses.includes(engine)) return null;
-  return `model "${id}" runs on ${harnesses.join(' or ')}, not on ${engine} — pick a model ${engine} can run, or start the run with --engine ${harnesses[0]}`;
+  return `model "${id}" runs on ${harnesses.join(' or ')}, not on ${engine}; pick a model ${engine} can run, or start the run with --engine ${harnesses[0]}`;
 }
 
 /**
@@ -885,8 +902,8 @@ export async function assertSlotModels(items, { projectDir = '', pending = [] } 
     // `pending`: catalog rows a setup apply is about to import ({id, harnesses}); a slot may name one (setup D20).
     const hit = models.find((model) => model?.id?.toLowerCase() === lc)
       || (Array.isArray(pending) ? pending.find((p) => p?.id?.toLowerCase() === lc) : null);
-    if (!hit) throw bad(`unknown model "${value.model}" — add it to the catalog first`);
-    if (!runsOn(hit, engine)) throw bad(`"${hit.id}" runs on ${harnessesLabel(hit)} — this slot picks a model ${engineLabel(engine)} can run`);
+    if (!hit) throw bad(`unknown model "${value.model}"; add it to the catalog first`);
+    if (!runsOn(hit, engine)) throw bad(`"${hit.id}" runs on ${harnessesLabel(hit)}; this slot picks a model ${engineLabel(engine)} can run`);
     // A pending row has no efforts yet; only a catalog row is checked (role efforts never reach here, A7).
     // A model that offers no effort accepts the pick with or without one: the effort is inert. That covers every
     // Cursor model (cursor-agent has no effort lever) and an OpenCode Zen `opencode/*`, whose catalog row advertises
@@ -914,7 +931,8 @@ export async function assertDesignModelsSlots(input) {
 export function stepSlotDefaults(engine = 'claude', { projectDir = null, workspace = false } = {}) {
   const eng = MODEL_ENGINES.includes(engine) ? engine : 'claude'; const out = {};
   for (const { key } of agentSteps()) {
-    let layers; try { layers = resolveSetting(`models.${eng}.steps.${key}`, projectDir ? { projectDir, workspace } : { workspace }).layers; } catch { continue; }
+    const layers = stepSlotLayers(eng, key, projectDir ? { projectDir, workspace } : { workspace });
+    if (!layers) continue;
     const pick = eng === 'claude' ? (layers.user !== undefined ? ['user', layers.user] : layers.team !== undefined ? ['team', layers.team] : null)
       : (!workspace && layers.project !== undefined ? ['project', layers.project] : layers.user !== undefined ? ['user', layers.user] : null);
     if (pick) out[key] = { ...pick[1], source: pick[0] };
@@ -934,8 +952,13 @@ async function roleClaudeAuth(now = Date.now()) {
   roleAuthMemo = { state, at: now };
   return state;
 }
+/** Claude Code's sign-in state for role resolution (memoised ROLE_AUTH_TTL_MS): what an async resolver awaits so the
+ *  sync readers (roleAuthState) see a definite state. */
+export const claudeAuthForRoles = roleClaudeAuth;
 /** Test seam: forget the memoised auth state (qa-2-4). */
 export function _resetRoleAuthForTests() { roleAuthMemo = null; }
+/** Test seam: set the memoised auth state ('signed-in' | 'signed-out' | 'unknown'), stored at `at`. */
+export function _setRoleAuthForTests(state, at = Date.now()) { roleAuthMemo = { state, at }; }
 export async function projectRolesFor(engine, projectDir, deps = {}) {
   const user = deps.user ?? modelRolesSetting();
   let team = deps.team !== undefined ? deps.team : (projectDir ? cachedFieldsFor(projectDir)['models.roles'] || null : null);
@@ -968,7 +991,7 @@ export async function resolveStepModels(projectDir, fallbackModel, engine = 'cla
     const sel = own.model || own.effort ? own : (slots[key] || {});
     // Model roles (D3, D15): after the slot's own value and the run's model, before "no --model"; team roles included.
     // #1450: an empty role resolves to Worca's default (filled like a role); "Let <tool> decide" leaves it unset.
-    const pick = !sel.model && !sel.effort && !fallback ? resolveRolePick(eng, roleOf(`steps.${key}`, { name: label }), { roles }) : null;
+    const pick = !sel.model && !sel.effort && !fallback ? stepRolePick(eng, { key, name: label }, { roles }) : null;
     const role = pick && pick.kind !== 'cli-decides' ? pick : null;
     const roleModel = role ? modelForEngine(role.model, eng, { projectDir }) : undefined;
     out[key] = { model: modelForEngine(sel.model || undefined, eng, { projectDir }) || fallback || roleModel || undefined, effort: sel.effort || (roleModel ? role.effort : undefined) };
@@ -1608,7 +1631,7 @@ export const TEAM_METRICS_KEY = 'teamMetrics';
  */
 function assertProjectKey(key) {
   if (typeof key !== 'string' || !/^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/.test(key)) {
-    throw new TypeError(`project prefs take a projectKey(), not ${JSON.stringify(key)} — did you pass a directory?`);
+    throw new TypeError(`project prefs take a projectKey(), not ${JSON.stringify(key)}. Did you pass a directory?`);
   }
   return key;
 }
@@ -1902,15 +1925,22 @@ export async function setHumanInLoop(projectDir, value) {
 /**
  * Resolve just the run-config for one workflow into { nodes, feedbacks } maps
  * (the inputs resolveWorkflow overlays on the template). Unconfigured => empties.
+ * A Shaper id's node picks are layered node by node from the Shaper entry (see shaperPickIds); wires and feedbacks stay its own.
  * @param {string} projectDir
  * @param {string} workflowId
  * @returns {Promise<{nodes:Record<string,object>,feedbacks:Record<string,{maxCycles:number}>}>}
  */
 export async function resolveRunConfig(projectDir, workflowId) {
   if (!projectDir) return { nodes: {}, wires: {}, feedbacks: {} };   // defaults-only (global export); avoids projectKey(null). v2 shape incl. wires.
-  const wf = readWorkflowsMap(projectKey(projectDir))[workflowId] || {};
+  const map = readWorkflowsMap(projectKey(projectDir));
+  const wf = map[workflowId] || {};
+  const nodes = {};
+  for (const id of shaperPickIds(workflowId)) {
+    const layer = map[id]?.nodes;
+    if (layer && typeof layer === 'object') Object.assign(nodes, layer);
+  }
   return {
-    nodes: wf.nodes && typeof wf.nodes === 'object' ? wf.nodes : {},
+    nodes,
     wires: wf.wires && typeof wf.wires === 'object' ? wf.wires : {},
     feedbacks: wf.feedbacks && typeof wf.feedbacks === 'object' ? wf.feedbacks : {},
   };

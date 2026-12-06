@@ -6,14 +6,12 @@ import { parseBitbucketIssueUrl, parseBitbucketPrUrl } from '../shared/bitbucket
 import { isGiteaHost, parseGiteaHosts, parseGiteaIssueUrl, parseGiteaPrUrl } from '../shared/gitea-remote.mjs';
 import { isCodebergHost, parseCodebergIssueUrl, parseCodebergPrUrl } from '../shared/codeberg-remote.mjs';
 import { flavourOf } from './gitea-flavour.mjs';
+import { parseBitbucketServerPrUrl } from '../shared/bitbucket-server-remote.mjs';
+import { isBitbucketServerHost } from './bitbucket-server-credentials.mjs';
 
-export const FORGE_LABEL = Object.freeze({ github: 'GitHub', azure: 'Azure DevOps', bitbucket: 'Bitbucket', gitea: 'Gitea', forgejo: 'Forgejo', codeberg: 'Codeberg' });
+export const FORGE_LABEL = Object.freeze({ github: 'GitHub', azure: 'Azure DevOps', bitbucket: 'Bitbucket', 'bitbucket-server': 'Bitbucket Server', gitea: 'Gitea', forgejo: 'Forgejo', codeberg: 'Codeberg' });
 export const FAMILY_FORGES = Object.freeze(['gitea', 'forgejo', 'codeberg']);
 export const isFamilyForge = (f) => FAMILY_FORGES.includes(f);
-/** Forges whose PRs worca opens over REST rather than gh (Azure, Bitbucket, the Gitea family): gh body edits and
- *  GitHub "Closes" lines skip them. */
-export const REST_PR_FORGES = Object.freeze(new Set(['azure', 'bitbucket', ...FAMILY_FORGES]));
-
 // Gitea and Forgejo have no fixed host: WORCA_GITEA_HOSTS lists both, read per call, and each host's flavour is what
 // worca learned by asking it (gitea-flavour.mjs). One not identified yet counts as Gitea here.
 const listed = () => parseGiteaHosts(process.env.WORCA_GITEA_HOSTS);
@@ -98,11 +96,6 @@ export function linkTargetOf(url) {
   } catch { return null; }
 }
 
-/** A PR Watch PR can follow (#619): a canonical github.com PR, an Azure DevOps, Bitbucket Cloud, Codeberg, Forgejo or Gitea one. */
-export function watchablePrUrl(value) {
-  return !!(parseGithubPrUrl(value) || parseAzurePrUrl(value) || parseBitbucketPrUrl(value) || familyPr(value));
-}
-
 /**
  * Parse a git remote URL into { host, owner, repo } or null when it is not a
  * hosted owner/repo URL (local paths, file://, bare hosts). Accepts
@@ -181,25 +174,32 @@ export function sameRepo(a, b) {
     && a.repo.toLowerCase() === b.repo.toLowerCase();
 }
 
-/** 'github' | 'azure' | 'bitbucket' | 'codeberg' | 'forgejo' | 'gitea' | null for a parsed remote (or a listRemotes entry).
- *  null = plain git. codeberg.org is its own forge before the host lists, and the Forgejo list wins over the Gitea list,
- *  so listing a host twice changes nothing. */
+/** 'github' | 'azure' | 'bitbucket' | 'bitbucket-server' | 'codeberg' | 'forgejo' | 'gitea' | null for a parsed remote (or a
+ *  listRemotes entry). null = plain git. codeberg.org is its own forge before the listed hosts, and a listed host is
+ *  Forgejo once worca has learned that it is (gitea-flavour.mjs). */
 export function forgeOf(parsed) {
   if (!parsed) return null;
   if (parsed.host === 'github.com') return 'github';
   if (parsed.host === 'dev.azure.com' && parsed.org) return 'azure';
   if (parsed.host === 'bitbucket.org') return 'bitbucket';
+  if (isBitbucketServerHost(parsed.host)) return 'bitbucket-server';
   if (isCodebergHost(parsed.host)) return 'codeberg';
   if (isGiteaHost(parsed.host, forgejoHosts())) return 'forgejo';
   if (isGiteaHost(parsed.host, giteaHosts())) return 'gitea';
   return null;
 }
 
-/** The forge of a persisted pr_url. */
+/** Forges whose PRs worca opens over REST (pr/azure.mjs, pr/bitbucket.mjs, pr/bitbucket-server.mjs): gh body edits and GitHub "Closes" lines skip them. */
+export const REST_PR_FORGES = new Set(['azure', 'bitbucket', 'bitbucket-server', ...FAMILY_FORGES]);
+
+/** The forge of a persisted pr_url. Also the Watch PR gate (#619, #1792): every forge it names has a watch
+ *  client, so a PR URL with a forge can be watched. */
 export function forgeOfPrUrl(url) {
   if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/i.test(String(url || ''))) return 'github';
   if (parseAzurePrUrl(url)) return 'azure';
   if (parseBitbucketPrUrl(url)) return 'bitbucket';
+  const server = parseBitbucketServerPrUrl(url);
+  if (server && isBitbucketServerHost(server.host)) return 'bitbucket-server';
   return familyPr(url)?.forge || null;
 }
 
@@ -236,6 +236,12 @@ export function prIdentity(url) {
   if (bb) {
     const number = posInt(bb.number);
     return number ? { forge: 'bitbucket', owner: bb.owner, repo: bb.repo, number, key: `bitbucket.org/${bb.owner}/${bb.repo}/pull-requests/${number}`.toLowerCase() } : null;
+  }
+  const server = parseBitbucketServerPrUrl(text);
+  if (server) {
+    const number = posInt(server.number);
+    return number ? { forge: 'bitbucket-server', host: server.host, owner: server.key, repo: server.slug, number,
+      key: `${server.host}/${server.key}/${server.slug}/pull-requests/${number}`.toLowerCase() } : null;
   }
   const gt = familyPr(text);
   if (gt) {

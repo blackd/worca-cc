@@ -54,9 +54,9 @@
 // so a saved root takes effect for new runs/listing without a server restart.
 
 import { isAnswererLead, answererLeadKeys } from '../shared/answerer.mjs';
-import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT, normalizeChatSourceBranch } from '../shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT, isFixedBranchName } from '../shared/chat-source-branch.mjs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
-import { suggestModelHandle } from '../shared/connections.mjs';
+import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs';
 export { suggestModelHandle };
 import { readFileSync, existsSync, statSync, mkdirSync, chmodSync, readdirSync } from 'node:fs';
 import { writeJsonAtomic } from './json-atomic.mjs';
@@ -75,7 +75,7 @@ import { refsDropped, resolveSettingsSecretSync, settingsSecretField, settingsSe
 import { MODEL_ROLES } from '../shared/model-roles.mjs';
 import { GHE_COM_ACCOUNT_TYPE, normalizeGheHost, copilotBlockHost } from './ghe-host.mjs';
 import { CODEX_PRICES, listPriceFor } from './list-prices.mjs';
-import { engineLabel } from '../shared/engine-switch.mjs';
+import { engineLabel, ENGINE_NAMES, pinsSubagentModel } from '../shared/engine-switch.mjs';
 import { validateNightPatch, NIGHT_TOGGLES } from './night/config.mjs';
 import { normalizeDomainList, normalizeDomainPattern, domainError, DOMAIN_LIST_MAX, RESERVED_KEY_VAR } from './web-allowlist.mjs';
 import { normaliseDimensions } from '../shared/tag-dimensions.mjs';
@@ -130,7 +130,7 @@ export function runRootMode() {
   const cfg = readSettings().runRootMode;
   const raw = (env && env.trim()) || (typeof cfg === 'string' && cfg.trim()) || DEFAULT_RUN_ROOT_MODE;
   if (raw === 'detached' || raw === 'legacy') return raw;
-  console.warn(`[worca] invalid run-root mode ${JSON.stringify(raw)} — using ${DEFAULT_RUN_ROOT_MODE}`);
+  console.warn(`[worca] invalid run-root mode ${JSON.stringify(raw)}; using ${DEFAULT_RUN_ROOT_MODE}`);
   return DEFAULT_RUN_ROOT_MODE;
 }
 
@@ -400,7 +400,7 @@ function readByteCap(key, fallback) {
   const v = readSettings()[key];
   if (v === undefined) return fallback;
   if (isByteCap(v)) return v;
-  console.warn(`[worca] invalid ${key} ${JSON.stringify(v)} — using ${fallback}`);
+  console.warn(`[worca] invalid ${key} ${JSON.stringify(v)}; using ${fallback}`);
   return fallback;
 }
 
@@ -438,7 +438,7 @@ function readMemoryCap(key, fallback) {
   const v = memoryBlock()[key];
   if (v === undefined) return fallback;
   if (isByteCap(v)) return v;
-  console.warn(`[worca] invalid memory.${key} ${JSON.stringify(v)} — using ${fallback}`);
+  console.warn(`[worca] invalid memory.${key} ${JSON.stringify(v)}; using ${fallback}`);
   return fallback;
 }
 let warnedDefragBlock = false;   // module-level: the reader runs once per threshold key, the block is one mistake
@@ -450,14 +450,14 @@ function readDefragThreshold(key, fallback, { pct = false } = {}) {
   if (d !== undefined && !isBlock) {
     if (!warnedDefragBlock) {
       warnedDefragBlock = true;
-      console.warn(`[worca] invalid memory.defrag ${JSON.stringify(d)} — using the defaults`);
+      console.warn(`[worca] invalid memory.defrag ${JSON.stringify(d)}; using the defaults`);
     }
     return fallback;
   }
   const v = isBlock ? d[key] : undefined;
   if (v === undefined) return fallback;
   if (isByteCap(v) && (!pct || v <= 100)) return v;
-  console.warn(`[worca] invalid memory.defrag.${key} ${JSON.stringify(v)} — using ${fallback}`);
+  console.warn(`[worca] invalid memory.defrag.${key} ${JSON.stringify(v)}; using ${fallback}`);
   return fallback;
 }
 
@@ -507,7 +507,7 @@ function warnDefragModelOnce(key, value, tail) {
   const id = `${key}:${JSON.stringify(value)}`;
   if (warnedDefragModel.has(id)) return;
   warnedDefragModel.add(id);
-  console.warn(`[worca] invalid memory.defrag.${key} ${JSON.stringify(value)} — ${tail}`);
+  console.warn(`[worca] invalid memory.defrag.${key} ${JSON.stringify(value)}; ${tail}`);
 }
 
 /** The STORED pair: `{ model, effort }`, both null when unset (= the workflow default). Sync and
@@ -551,7 +551,7 @@ function assertModelPairInput(key, input, models) {
   if (typeof input !== 'object' || Array.isArray(input)) throw new Error(`${key} must be { model, effort } or null`);
   const blank = (v) => v === null || v === undefined || (typeof v === 'string' && !v.trim());
   if (blank(input.model)) {
-    if (!blank(input.effort)) throw new Error(`${key}.effort needs a model — an effort without a model means nothing`);
+    if (!blank(input.effort)) throw new Error(`${key}.effort needs a model; an effort without a model means nothing`);
     return null;
   }
   if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > DEFRAG_MODEL_MAX_LEN) {
@@ -565,7 +565,7 @@ function assertModelPairInput(key, input, models) {
   const effort = blank(effortIn) ? null : effortIn;
   if (Array.isArray(models)) {
     const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === model.toLowerCase());
-    if (!hit) throw new Error(`unknown model "${model}" — add it to the catalog first`);
+    if (!hit) throw new Error(`unknown model "${model}"; add it to the catalog first`);
     model = hit.id;
     if (effort && !(Array.isArray(hit.efforts) && hit.efforts.includes(effort))) {
       throw new Error(`${model} does not offer effort "${effort}"`);
@@ -613,52 +613,82 @@ export function workspaceScanModels() {
     const id = JSON.stringify(raw);
     if (!warnedWorkspaceScan.has(id)) {
       warnedWorkspaceScan.add(id);
-      console.warn(`[worca] invalid workspaces.scan ${id} — ${err.message}; scans use the default models`);
+      console.warn(`[worca] invalid workspaces.scan ${id}; ${err.message}; scans use the default models`);
     }
     return null;
   }
 }
 
 /**
- * Validate `{ scanModel, scanEffort, agentModel, agentEffort }`, or null / '' to clear. The scan
- * model is a catalog id — with `models` it must name an entry (catalog casing back) that offers
- * scanEffort; a blank scanEffort means the model's default. The project agents' model is a
- * sub-agent alias: the Task tool takes aliases only (model-env.mjs SUBAGENT_MODELS).
- * @returns {{scanModel:string, scanEffort:(string|null), agentModel:string, agentEffort:string}|null}
- * @throws {Error} on any malformed field, an unknown model or an effort the model does not offer
+ * Validate `{ engine?, scanModel, scanEffort, agentModel, agentEffort, allowUnguardedEngine? }`, or null / '' to clear.
+ * The scan model is a catalog id — with `models` it must name an entry (catalog casing back) that the engine runs and
+ * that offers scanEffort on it; a blank scanEffort means the model's default. On Claude the project agents' model is a
+ * sub-agent alias (the Task tool takes aliases only, model-env.mjs SUBAGENT_MODELS); on every other engine project agents
+ * run on the scan model, so both agent fields must be empty and come back null. `engine` is kept only when given (a pick
+ * without one is a legacy Claude pick); `allowUnguardedEngine` is kept only as `true` on a non-Claude engine.
+ * @returns {{scanModel:string, scanEffort:(string|null), agentModel:(string|null), agentEffort:(string|null), engine?:string, allowUnguardedEngine?:true}|null}
+ * @throws {Error} on any malformed field, an unknown model, a model the engine does not run or an effort it does not offer
  */
-export function assertWorkspaceScanInput(input, models = null) {
+export function assertWorkspaceScanInput(input, models = null, { allowNullScan = false } = {}) {
   if (input === '' || input === null || input === undefined) return null;
   if (typeof input !== 'object' || Array.isArray(input)) {
-    throw new Error('workspaceScan must be { scanModel, scanEffort, agentModel, agentEffort } or null');
+    throw new Error('workspaceScan must be { engine?, scanModel, scanEffort, agentModel, agentEffort } or null');
   }
   const s = (v) => (typeof v === 'string' ? v.trim() : '');
+  const engineRaw = input.engine === null || input.engine === undefined ? '' : input.engine;
+  if (typeof engineRaw !== 'string' || (engineRaw.trim() && !ENGINE_NAMES.includes(engineRaw.trim())) || engineRaw.trim() === 'mock') {
+    throw new Error(`workspaceScan.engine must be one of ${ENGINE_NAMES.join(' | ')}`);
+  }
+  const engine = engineRaw.trim();
+  const E = engine || 'claude';
   let scanModel = s(input.scanModel);
   const scanEffort = s(input.scanEffort) || null;
   const agentModel = s(input.agentModel);
   const agentEffort = s(input.agentEffort);
-  if (!scanModel || scanModel.length > DEFRAG_MODEL_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
-  if (scanEffort && !EFFORTS.includes(scanEffort)) throw new Error(`workspaceScan.scanEffort must be one of ${EFFORTS.join(' | ')}`);
-  if (!SUBAGENT_MODELS.includes(agentModel)) throw new Error(`workspaceScan.agentModel must be one of ${SUBAGENT_MODELS.join(' | ')}`);
-  if (!EFFORTS.includes(agentEffort)) throw new Error(`workspaceScan.agentEffort must be one of ${EFFORTS.join(' | ')}`);
-  if (Array.isArray(models)) {
+  // A null scan model only for the resolved defaults (model-roles.mjs jobScanModels under "Let Claude Code decide"):
+  // no model flag. A stored body always names one.
+  if (allowNullScan && (input.scanModel === null || input.scanModel === undefined)) scanModel = null;
+  else if (!scanModel || scanModel.length > DEFRAG_MODEL_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
+  if (!Array.isArray(models) && scanEffort) {
+    const list = effortsForEngine(E);
+    if (!list.includes(scanEffort)) throw new Error(`workspaceScan.scanEffort must be one of ${list.join(' | ')}`);
+  }
+  let outAgentModel = null;
+  let outAgentEffort = null;
+  if (pinsSubagentModel(E)) {
+    if (!SUBAGENT_MODELS.includes(agentModel)) throw new Error(`workspaceScan.agentModel must be one of ${SUBAGENT_MODELS.join(' | ')}`);
+    if (!EFFORTS.includes(agentEffort)) throw new Error(`workspaceScan.agentEffort must be one of ${EFFORTS.join(' | ')}`);
+    outAgentModel = agentModel; outAgentEffort = agentEffort;
+  } else {
+    if (agentModel && (!scanModel || agentModel.toLowerCase() !== scanModel.toLowerCase())) {
+      throw new Error(`workspaceScan.agentModel: project agents on ${engineLabel(E)} run on the scan model; leave it empty`);
+    }
+    if (agentEffort) throw new Error(`workspaceScan.agentEffort: project agents on ${engineLabel(E)} run on the scan model; leave it empty`);
+  }
+  if (Array.isArray(models) && scanModel) {
     const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === scanModel.toLowerCase());
-    if (!hit) throw new Error(`unknown model "${scanModel}" — add it to the catalog first`);
+    if (!hit) throw new Error(`unknown model "${scanModel}"; add it to the catalog first`);
     scanModel = hit.id;
-    if (scanEffort && !(Array.isArray(hit.efforts) && hit.efforts.includes(scanEffort))) {
-      throw new Error(`${scanModel} does not offer effort "${scanEffort}"`);
+    if (!runsOn(hit, E)) throw new Error(`${scanModel} does not run on ${engineLabel(E)}; pick a model that engine runs`);
+    const offered = E === 'claude' ? hit.efforts : effortsOn(hit, E);
+    if (scanEffort && !(Array.isArray(offered) && offered.includes(scanEffort))) {
+      throw new Error(`${scanModel} does not offer effort "${scanEffort}" on ${engineLabel(E)}`);
     }
   }
-  return { scanModel, scanEffort, agentModel, agentEffort };
+  const c = input.allowUnguardedEngine;
+  if (c !== undefined && c !== null && typeof c !== 'boolean') throw new Error('workspaceScan.allowUnguardedEngine must be true or absent');
+  const consent = c === true && E !== 'claude';
+  return { scanModel, scanEffort, agentModel: outAgentModel, agentEffort: outAgentEffort, ...(engine ? { engine } : {}), ...(consent ? { allowUnguardedEngine: true } : {}) };
 }
 
 /** Store (or, on null, clear) the pick — read-modify-write of the `workspaces` block. */
 export async function setWorkspaceScanModels(input, { models = null } = {}) {
-  const pick = assertWorkspaceScanInput(input, models);
+  const checked = assertWorkspaceScanInput(input, models);
+  const { allowUnguardedEngine: _consent, ...pick } = checked || {};   // Settings never stores consent (D8)
   const settings = readSettings();
   const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   const ws = isObj(settings.workspaces) ? { ...settings.workspaces } : {};
-  if (pick) ws.scan = pick; else delete ws.scan;
+  if (checked) ws.scan = pick; else delete ws.scan;
   if (Object.keys(ws).length) settings.workspaces = ws; else delete settings.workspaces;
   await persistSettings(settings);
   return { workspaceScan: workspaceScanModels() };
@@ -677,7 +707,7 @@ export function skillMount(scope) {
   const v = readSettings().skillMount;
   if (v === undefined) return DEFAULT_SKILL_MOUNT;
   if (SKILL_MOUNTS.includes(v)) return v;
-  console.warn(`[worca] invalid skillMount ${JSON.stringify(v)} — using ${DEFAULT_SKILL_MOUNT}`);
+  console.warn(`[worca] invalid skillMount ${JSON.stringify(v)}; using ${DEFAULT_SKILL_MOUNT}`);
   return DEFAULT_SKILL_MOUNT;
 }
 
@@ -732,7 +762,7 @@ function readUsdCap(key) {
   const v = readSettings()[key];
   if (v === undefined) return null;
   if (isUsdCap(v)) return v;
-  console.warn(`[worca] invalid ${key} ${JSON.stringify(v)} — treating as unset (no limit)`);
+  console.warn(`[worca] invalid ${key} ${JSON.stringify(v)}; treating as unset (no limit)`);
   return null;
 }
 
@@ -753,7 +783,7 @@ export function costLimitResetPeriod() {
   const v = readSettings().costLimitResetPeriod;
   if (v === undefined) return DEFAULT_COST_RESET_PERIOD;
   if (COST_RESET_PERIODS.includes(v)) return v;
-  console.warn(`[worca] invalid costLimitResetPeriod ${JSON.stringify(v)} — using ${DEFAULT_COST_RESET_PERIOD}`);
+  console.warn(`[worca] invalid costLimitResetPeriod ${JSON.stringify(v)}; using ${DEFAULT_COST_RESET_PERIOD}`);
   return DEFAULT_COST_RESET_PERIOD;
 }
 
@@ -812,7 +842,7 @@ export function askMaxTurns(scope) {
   const v = readSettings().askMaxTurns;
   if (v === undefined) return DEFAULT_ASK_MAX_TURNS;
   if (isAskMaxTurns(v)) return v;
-  console.warn(`[worca] invalid askMaxTurns ${JSON.stringify(v)} — using the default (${DEFAULT_ASK_MAX_TURNS})`);
+  console.warn(`[worca] invalid askMaxTurns ${JSON.stringify(v)}; using the default (${DEFAULT_ASK_MAX_TURNS})`);
   return DEFAULT_ASK_MAX_TURNS;
 }
 
@@ -823,7 +853,7 @@ export function askMaxBudgetUsd(scope) {
   if (v === undefined) return DEFAULT_ASK_MAX_BUDGET_USD;
   if (v === null) return null;
   if (isAskMaxBudget(v)) return v;
-  console.warn(`[worca] invalid askMaxBudgetUsd ${JSON.stringify(v)} — using the default (${DEFAULT_ASK_MAX_BUDGET_USD ?? 'no cap'})`);
+  console.warn(`[worca] invalid askMaxBudgetUsd ${JSON.stringify(v)}; using the default (${DEFAULT_ASK_MAX_BUDGET_USD ?? 'no cap'})`);
   return DEFAULT_ASK_MAX_BUDGET_USD;
 }
 
@@ -882,7 +912,7 @@ function normalizeAskWebSearch(s) {
   if (url.length > 500) throw new Error('askWeb.search.url is longer than 500 characters');
   const key = typeof s.key === 'string' ? s.key.trim() : '';
   const keyVar = key ? modelEnvRef(key) : null;
-  if (key && !keyVar) throw new Error('askWeb.search.key must be a ${VAR} reference — worca never stores a search API key in settings.json');
+  if (key && !keyVar) throw new Error('askWeb.search.key must be a ${VAR} reference; worca never stores a search API key in settings.json');
   if (keyVar && RESERVED_KEY_VAR.test(keyVar)) throw new Error(`askWeb.search.key: ${keyVar} is a reserved variable name`);
   const keyHeader = typeof s.keyHeader === 'string' ? s.keyHeader.trim() : '';
   if (keyHeader && !/^[A-Za-z0-9-]{1,64}$/.test(keyHeader)) throw new Error('askWeb.search.keyHeader must be an HTTP header name');
@@ -914,7 +944,7 @@ export function askWeb(scope) {
   try { return assertAskWebInput(isObj(raw) ? { enabled: raw.enabled, anyHost: raw.anyHost ?? false, allowedDomains: raw.allowedDomains ?? [], search: raw.search ?? null } : raw); }
   catch (err) {
     // Read on every turn and settings view: warn once per distinct problem, not on every read.
-    if (err.message !== askWebWarned) { askWebWarned = err.message; console.warn(`[worca] invalid askWeb setting (${err.message}) — web access stays off`); }
+    if (err.message !== askWebWarned) { askWebWarned = err.message; console.warn(`[worca] invalid askWeb setting (${err.message}); web access stays off`); }
     return off;
   }
 }
@@ -1193,23 +1223,26 @@ export function chatPrefs() {
   }
   // `suggestions`: Ask Worca's next-prompt ghost text after each reply — default ON, only a stored false stops it.
   // `summariseCommands` (#911, flag commandSummaries): chat commands as one-line rows — default ON.
-  // `sourceBranch`: "Chat runs: source branch", normalised for display (the gate reads the cascade, not this).
   return { notify, channels, scriptTools: chat.scriptTools !== false, suggestions: chat.suggestions !== false,
-    summariseCommands: chat.summariseCommands !== false, sourceBranch: normalizeChatSourceBranch(chat.sourceBranch) };
+    summariseCommands: chat.summariseCommands !== false };
 }
 
-/** "Chat runs: source branch" input: one of the modes, or null (back to the default). Throws the shared sentence. */
-export function assertChatSourceBranchInput(value) {
+/** "Chat runs: source branch" input for a project: one of the modes, or null (no own value). Throws the shared sentence. */
+export function assertChatSourceBranchInput(value, fixedName = undefined) {
   if (value !== null && !CHAT_SOURCE_BRANCH_MODES.includes(value)) throw new Error(SOURCE_BRANCH_TEXT.invalid);
+  if (value === 'fixed') {
+    if (fixedName === undefined || fixedName === null || fixedName === '') throw new Error(SOURCE_BRANCH_TEXT.fixedNeedsName);
+    if (!isFixedBranchName(fixedName)) throw new Error(SOURCE_BRANCH_TEXT.fixedBadName);
+  }
   return value;
 }
 
 /**
  * Merge-patch the chat prefs: {notify?: {done?, error?, question?, paused?, away?},
  * channels?: {"<plugin>/<id>"?: {enabled: boolean}}, scriptTools?: boolean, suggestions?: boolean,
- * summariseCommands?: boolean, sourceBranch?: 'current'|'ask'|'require'|null}.
+ * summariseCommands?: boolean}.
  * Unknown notify keys and a non-boolean scriptTools / suggestions / summariseCommands are rejected (400 at the API layer);
- * channels merge per key. A null sourceBranch deletes it (back to 'ask'); any other value outside the modes throws.
+ * channels merge per key. A sourceBranch key is refused whatever its value: that setting is per project.
  */
 export async function setChatPrefs(patch = {}) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('chat prefs must be an object');
@@ -1222,8 +1255,7 @@ export async function setChatPrefs(patch = {}) {
   if (hasSuggestions && typeof patch.suggestions !== 'boolean') throw new Error('chat suggestions must be true or false');
   const hasSummaries = Object.prototype.hasOwnProperty.call(patch, 'summariseCommands');
   if (hasSummaries && typeof patch.summariseCommands !== 'boolean') throw new Error('chat summariseCommands must be true or false');
-  const hasSourceBranch = Object.prototype.hasOwnProperty.call(patch, 'sourceBranch');
-  if (hasSourceBranch) assertChatSourceBranchInput(patch.sourceBranch);
+  if (Object.prototype.hasOwnProperty.call(patch, 'sourceBranch') || Object.prototype.hasOwnProperty.call(patch, 'sourceBranchFixed')) throw new Error(SOURCE_BRANCH_TEXT.perProject);
   const settings = readSettings();
   const cur = settings.chat && typeof settings.chat === 'object' ? settings.chat : {};
   settings.chat = {
@@ -1238,9 +1270,7 @@ export async function setChatPrefs(patch = {}) {
     ...(hasScriptTools ? { scriptTools: patch.scriptTools } : {}),
     ...(hasSuggestions ? { suggestions: patch.suggestions } : {}),
     ...(hasSummaries ? { summariseCommands: patch.summariseCommands } : {}),
-    ...(hasSourceBranch && patch.sourceBranch !== null ? { sourceBranch: patch.sourceBranch } : {}),
   };
-  if (hasSourceBranch && patch.sourceBranch === null) delete settings.chat.sourceBranch;
   await persistSettings(settings);
   return chatPrefs();
 }
@@ -1273,7 +1303,7 @@ export function pythonPath() {
   const v = readSettings().pythonPath;
   if (v === undefined) return null;
   if (isPythonPath(v)) return v.trim();
-  console.warn(`[worca] invalid pythonPath ${JSON.stringify(v)} — probing the platform defaults`);
+  console.warn(`[worca] invalid pythonPath ${JSON.stringify(v)}; probing the platform defaults`);
   return null;
 }
 
@@ -1744,7 +1774,7 @@ export function assertUtilityModelsInput(input) {
   const out = {};
   for (const [engine, jobs] of Object.entries(input)) {
     if (engine === 'claude') throw new Error("utilityModels.claude: Claude's helper models are the titleModel, autoWorkflowModel, prDescriptionModel and memoryDefrag settings");
-    if (MODEL_ENGINES.includes(engine) && !HELPER_ENGINES.includes(engine)) throw new Error(`utilityModels.${engine}: ${engineLabel(engine)} runs no helper jobs — on a ${engineLabel(engine)} run they run on Claude (titleModel, autoWorkflowModel, prDescriptionModel)`);
+    if (MODEL_ENGINES.includes(engine) && !HELPER_ENGINES.includes(engine)) throw new Error(`utilityModels.${engine}: ${engineLabel(engine)} runs no helper jobs; on a ${engineLabel(engine)} run they run on Claude (titleModel, autoWorkflowModel, prDescriptionModel)`);
     if (!MODEL_ENGINES.includes(engine)) throw new Error(`utilityModels: unknown engine "${engine}"`);
     if (!isObj(jobs)) throw new Error(`utilityModels.${engine} must be an object of job → { model, effort } | null`);
     out[engine] = {};
@@ -1826,7 +1856,7 @@ export function titleModel() {
   const v = readSettings().titleModel;
   if (v === undefined) return null;
   if (isTitleModelId(v)) return v.trim();
-  console.warn(`[worca] invalid titleModel ${JSON.stringify(v)} — titles use the run's model`);
+  console.warn(`[worca] invalid titleModel ${JSON.stringify(v)}; titles use the run's model`);
   return null;
 }
 
@@ -1850,7 +1880,7 @@ export function hideBuiltinModels() {
   const v = readSettings().hideBuiltinModels;
   if (v === undefined) return DEFAULT_HIDE_BUILTIN_MODELS;
   if (typeof v === 'boolean') return v;
-  console.warn(`[worca] invalid hideBuiltinModels ${JSON.stringify(v)} — using the default (${DEFAULT_HIDE_BUILTIN_MODELS})`);
+  console.warn(`[worca] invalid hideBuiltinModels ${JSON.stringify(v)}; using the default (${DEFAULT_HIDE_BUILTIN_MODELS})`);
   return DEFAULT_HIDE_BUILTIN_MODELS;
 }
 
@@ -1887,7 +1917,7 @@ export function hideBuiltinEngines() {
   if (v === undefined) return {};
   const hidden = storedHideEngines(v);
   if (hidden) return hidden;
-  console.warn(`[worca] invalid hideBuiltinEngines ${JSON.stringify(v)} — no harness hides its built-ins`);
+  console.warn(`[worca] invalid hideBuiltinEngines ${JSON.stringify(v)}; no harness hides its built-ins`);
   return {};
 }
 
@@ -1928,7 +1958,7 @@ export function theme() {
   const v = readSettings().theme;
   if (v === undefined) return DEFAULT_THEME;
   if (isThemeMode(v)) return v;
-  console.warn(`[worca] invalid theme ${JSON.stringify(v)} — using the default (${DEFAULT_THEME})`);
+  console.warn(`[worca] invalid theme ${JSON.stringify(v)}; using the default (${DEFAULT_THEME})`);
   return DEFAULT_THEME;
 }
 
@@ -1960,16 +1990,16 @@ export function screensaverSettings(settings = readSettings()) {
   const out = { ...DEFAULT_SCREENSAVER };
   if (v === undefined) return out;
   if (!isObj(v)) {
-    console.warn(`[worca] invalid screensaver ${JSON.stringify(v)} — using the defaults`);
+    console.warn(`[worca] invalid screensaver ${JSON.stringify(v)}; using the defaults`);
     return out;
   }
   if ('enabled' in v) {
     if (isBool(v.enabled)) out.enabled = v.enabled;
-    else console.warn(`[worca] invalid screensaver.enabled ${JSON.stringify(v.enabled)} — using the default (${DEFAULT_SCREENSAVER.enabled})`);
+    else console.warn(`[worca] invalid screensaver.enabled ${JSON.stringify(v.enabled)}; using the default (${DEFAULT_SCREENSAVER.enabled})`);
   }
   if ('idleMinutes' in v) {
     if (SCREENSAVER_IDLE_MINUTES.includes(v.idleMinutes)) out.idleMinutes = v.idleMinutes;
-    else console.warn(`[worca] invalid screensaver.idleMinutes ${JSON.stringify(v.idleMinutes)} — using the default (${DEFAULT_SCREENSAVER.idleMinutes})`);
+    else console.warn(`[worca] invalid screensaver.idleMinutes ${JSON.stringify(v.idleMinutes)}; using the default (${DEFAULT_SCREENSAVER.idleMinutes})`);
   }
   return out;
 }
@@ -2024,7 +2054,7 @@ export function assertAutoWorkflowModelInput(input, models = null) {
   const id = input.trim();
   if (!Array.isArray(models)) return id;
   const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === id.toLowerCase());
-  if (!hit) throw new Error(`unknown model "${id}" — add it to the catalog first`);
+  if (!hit) throw new Error(`unknown model "${id}"; add it to the catalog first`);
   return hit.id;
 }
 
@@ -2059,7 +2089,7 @@ export function assertPrDescriptionModelInput(input, models = null) {
   const id = input.trim();
   if (!Array.isArray(models)) return id;
   const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === id.toLowerCase());
-  if (!hit) throw new Error(`unknown model "${id}" — add it to the catalog first`);
+  if (!hit) throw new Error(`unknown model "${id}"; add it to the catalog first`);
   return hit.id;
 }
 
@@ -2089,7 +2119,7 @@ export function agentGenModel() {
     const id = JSON.stringify(what);
     if (warnedAgentGenModel.has(id)) return;
     warnedAgentGenModel.add(id);
-    console.warn(`[worca] invalid agentGenModel ${id} — ${tail}`);
+    console.warn(`[worca] invalid agentGenModel ${id}; ${tail}`);
   };
   const m = isObj(v) ? v.model : undefined;
   if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
@@ -2138,7 +2168,7 @@ export function namingModel() {
     const id = JSON.stringify(what);
     if (warnedNamingModel.has(id)) return;
     warnedNamingModel.add(id);
-    console.warn(`[worca] invalid namingModel ${id} — ${tail}`);
+    console.warn(`[worca] invalid namingModel ${id}; ${tail}`);
   };
   const m = isObj(v) ? v.model : undefined;
   if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
@@ -2179,7 +2209,7 @@ export function commandSummaryModel() {
     const id = JSON.stringify(what);
     if (warnedCommandSummaryModel.has(id)) return;
     warnedCommandSummaryModel.add(id);
-    console.warn(`[worca] invalid commandSummaryModel ${id} — ${tail}`);
+    console.warn(`[worca] invalid commandSummaryModel ${id}; ${tail}`);
   };
   const m = isObj(v) ? v.model : undefined;
   if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
@@ -2219,15 +2249,15 @@ export function guideModel() {
     const id = JSON.stringify(what);
     if (warnedGuideModel.has(id)) return;
     warnedGuideModel.add(id);
-    console.warn(`[worca] invalid guideModel ${id} — ${tail}`);
+    console.warn(`[worca] invalid guideModel ${id}; ${tail}`);
   };
   const m = isObj(v) ? v.model : undefined;
   if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnOnce(v, 'Guide uses the cheapest ready Claude model');
+    warnOnce(v, 'Refiner uses the cheapest ready Claude model');
     return { model: null, effort: null };
   }
   const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
-  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Guide uses the model\'s default effort');
+  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Refiner uses the model\'s default effort');
   return { model: m.trim(), effort };
 }
 
@@ -2295,7 +2325,7 @@ export function debugSpawnEnabled() {
   const v = readSettings().debugSpawnEnabled;
   if (v === undefined) return DEFAULT_DEBUG_SPAWN_ENABLED;
   if (isBool(v)) return v;
-  console.warn(`[worca] invalid debugSpawnEnabled ${JSON.stringify(v)} — using the default (${DEFAULT_DEBUG_SPAWN_ENABLED})`);
+  console.warn(`[worca] invalid debugSpawnEnabled ${JSON.stringify(v)}; using the default (${DEFAULT_DEBUG_SPAWN_ENABLED})`);
   return DEFAULT_DEBUG_SPAWN_ENABLED;
 }
 
@@ -2407,7 +2437,7 @@ export function resumeAfterUsageLimit() {
   const v = readSettings().resumeAfterUsageLimit;
   if (v === undefined) return DEFAULT_RESUME_AFTER_USAGE_LIMIT;
   if (isBool(v)) return v;
-  console.warn(`[worca] invalid resumeAfterUsageLimit ${JSON.stringify(v)} — using the default (${DEFAULT_RESUME_AFTER_USAGE_LIMIT})`);
+  console.warn(`[worca] invalid resumeAfterUsageLimit ${JSON.stringify(v)}; using the default (${DEFAULT_RESUME_AFTER_USAGE_LIMIT})`);
   return DEFAULT_RESUME_AFTER_USAGE_LIMIT;
 }
 
@@ -2434,7 +2464,7 @@ export function autoGeneratePrDescription() {
   const v = readSettings().autoGeneratePrDescription;
   if (v === undefined) return DEFAULT_AUTO_GENERATE_PR_DESCRIPTION;
   if (isBool(v)) return v;
-  console.warn(`[worca] invalid autoGeneratePrDescription ${JSON.stringify(v)} — using the default (${DEFAULT_AUTO_GENERATE_PR_DESCRIPTION})`);
+  console.warn(`[worca] invalid autoGeneratePrDescription ${JSON.stringify(v)}; using the default (${DEFAULT_AUTO_GENERATE_PR_DESCRIPTION})`);
   return DEFAULT_AUTO_GENERATE_PR_DESCRIPTION;
 }
 
@@ -2467,7 +2497,7 @@ export function updateCheckEnabled() {
   const v = readSettings().updateCheck;
   if (v === undefined) return DEFAULT_UPDATE_CHECK;
   if (isBool(v)) return v;
-  console.warn(`[worca] invalid updateCheck ${JSON.stringify(v)} — using the default (${DEFAULT_UPDATE_CHECK})`);
+  console.warn(`[worca] invalid updateCheck ${JSON.stringify(v)}; using the default (${DEFAULT_UPDATE_CHECK})`);
   return DEFAULT_UPDATE_CHECK;
 }
 
@@ -2524,24 +2554,24 @@ function sanitizeGlobalModel(raw) {
   const cost = sanitizeModelCost(raw.cost, id);
   let upstream = sanitizeModelUpstream(raw.upstream, id);
   if (engine === 'codex') {
-    for (const k of Object.keys(env)) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping env key ${JSON.stringify(k)} — a codex model takes no routing env`); delete env[k]; }
+    for (const k of Object.keys(env)) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping env key ${JSON.stringify(k)}; a codex model takes no routing env`); delete env[k]; }
     const why = codexUpstreamProblem(upstream);
-    if (why) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping upstream — ${why}`); upstream = undefined; }
+    if (why) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping upstream; ${why}`); upstream = undefined; }
   }
   if (OWN_SIGNIN_ENGINES.includes(engine)) {
-    for (const k of Object.keys(env)) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping env key ${JSON.stringify(k)} — ${aModelOf(engine)} takes no routing env`); delete env[k]; }
-    if (upstream) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping upstream — ${ownSignInNote(engine)}`); upstream = undefined; }
+    for (const k of Object.keys(env)) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping env key ${JSON.stringify(k)}; ${aModelOf(engine)} takes no routing env`); delete env[k]; }
+    if (upstream) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping upstream; ${ownSignInNote(engine)}`); upstream = undefined; }
   }
   if (engine === 'copilot') {
-    for (const k of Object.keys(env)) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping env key ${JSON.stringify(k)} — a copilot model takes no routing env`); delete env[k]; }
-    if (upstream) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping upstream — a copilot model runs through the Copilot CLI's own sign-in`); upstream = undefined; }
+    for (const k of Object.keys(env)) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping env key ${JSON.stringify(k)}; a copilot model takes no routing env`); delete env[k]; }
+    if (upstream) { console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping upstream; a copilot model runs through the Copilot CLI's own sign-in`); upstream = undefined; }
   }
   if (upstream) {
     // The bridge owns the routing keys (model-env.mjs BRIDGE_ROUTING_KEYS); a
     // hand-edited file carrying both is degraded, not rejected: the bridge wins.
     const clash = upstreamEnvConflict(env);
     if (clash) {
-      console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping env key ${JSON.stringify(clash)} — the bridge sets it for an upstream entry`);
+      console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping env key ${JSON.stringify(clash)}; the bridge sets it for an upstream entry`);
       for (const k of Object.keys(env)) if (upstreamEnvConflict({ [k]: env[k] })) delete env[k];
     }
   }
@@ -2566,7 +2596,7 @@ function sanitizeModelUpstream(raw, id) {
   try {
     return assertModelUpstream(raw);
   } catch (e) {
-    console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping invalid upstream — ${e.message}`);
+    console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping invalid upstream; ${e.message}`);
     return undefined;
   }
 }
@@ -2579,7 +2609,7 @@ function sanitizeModelCost(raw, id) {
   try {
     return assertModelCost(raw);
   } catch (e) {
-    console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping invalid cost — ${e.message}`);
+    console.warn(`[worca] models entry ${JSON.stringify(id)}: dropping invalid cost; ${e.message}`);
     return undefined;
   }
 }
@@ -2600,7 +2630,7 @@ export function listGlobalModels() {
   const raw = readSettings().models;
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    console.warn(`[worca] invalid models ${JSON.stringify(raw)} — treating as empty`);
+    console.warn(`[worca] invalid models ${JSON.stringify(raw)}; treating as empty`);
     return [];
   }
   const out = [];
@@ -2608,12 +2638,12 @@ export function listGlobalModels() {
   for (const entry of raw) {
     const m = sanitizeGlobalModel(entry);
     if (!m) {
-      console.warn(`[worca] invalid models entry ${JSON.stringify(entry)} — ignored`);
+      console.warn(`[worca] invalid models entry ${JSON.stringify(entry)}; ignored`);
       continue;
     }
     const key = m.id.toLowerCase();
     if (seen.has(key)) {
-      console.warn(`[worca] duplicate models id ${JSON.stringify(m.id)} — keeping the first`);
+      console.warn(`[worca] duplicate models id ${JSON.stringify(m.id)}; keeping the first`);
       continue;
     }
     seen.add(key);
@@ -2636,7 +2666,7 @@ function assertEfforts(input, engine = 'claude') {
   if (!Array.isArray(input)) throw new Error(`efforts must be an array drawn from ${allowed.join(' | ')}`);
   if (!allowed.length) throw new Error(`${engineLabel(engine)} takes no effort`);
   for (const e of input) {
-    if (!allowed.includes(e)) throw new Error(`unknown effort ${JSON.stringify(e)} — must be one of ${allowed.join(' | ')}`);
+    if (!allowed.includes(e)) throw new Error(`unknown effort ${JSON.stringify(e)}; must be one of ${allowed.join(' | ')}`);
   }
   return orderEfforts(input, engine);
 }
@@ -2650,13 +2680,13 @@ function assertModelEngine(input) {
 function assertOwnSignInFields(engine, env, upstream) {
   if (!OWN_SIGNIN_ENGINES.includes(engine)) return;
   if (Object.keys(env || {}).length) throw new Error(`${aModelOf(engine)} takes no env`);
-  if (upstream) throw new Error(`${aModelOf(engine)} takes no upstream — ${ownSignInNote(engine)}`);
+  if (upstream) throw new Error(`${aModelOf(engine)} takes no upstream; ${ownSignInNote(engine)}`);
 }
 /** A Copilot model takes no routing env and no upstream: the Copilot CLI connects with its own sign-in. */
 function assertCopilotFields(engine, env, upstream) {
   if (engine !== 'copilot') return;
   if (Object.keys(env || {}).length) throw new Error('a copilot model takes no env');
-  if (upstream) throw new Error('a copilot model takes no upstream — the Copilot CLI connects with its own sign-in');
+  if (upstream) throw new Error('a copilot model takes no upstream; the Copilot CLI connects with its own sign-in');
 }
 /** A Codex model takes no routing env, and only an OpenAI-compatible Responses endpoint as its upstream (codexUpstreamProblem). */
 function assertCodexFields(engine, env, upstream) {
@@ -2673,15 +2703,15 @@ function handleHint(id, { upstream, env } = {}) {
 }
 
 function assertIdForEngine(id, engine, conn = {}) {
-  if (engine === 'codex' && CLAUDE_MODEL_ID_RE.test(id)) throw new Error(`"${id}" is a Claude model id${conn.upstream ? ` — ${handleHint(id, conn)}` : ''}`);
+  if (engine === 'codex' && CLAUDE_MODEL_ID_RE.test(id)) throw new Error(`"${id}" is a Claude model id${conn.upstream ? `; ${handleHint(id, conn)}` : ''}`);
   // A built-in id names a harness's own sign-in (ChatGPT for Codex's): an entry on another connection — a gateway, a
   // provider — that serves the same model takes an id of its own; the endpoint still gets the model's own id.
-  if (engine === 'claude' && CODEX_PRICES[id.toLowerCase()]) throw new Error(`"${id}" is the id of Codex's built-in ${id} (ChatGPT sign-in) — ${handleHint(id, conn)}`);
+  if (engine === 'claude' && CODEX_PRICES[id.toLowerCase()]) throw new Error(`"${id}" is the id of Codex's built-in ${id} (ChatGPT sign-in); ${handleHint(id, conn)}`);
   // A sign-in engine's own ids may look like Claude's (Cursor's sonnet-4.5): the catalog row decides the owner. Only a
   // built-in id is taken (a Claude built-in has a list price; settings.mjs cannot import config.mjs's PREDEFINED_MODELS).
-  if ((OWN_SIGNIN_ENGINES.includes(engine) || engine === 'copilot') && (CODEX_PRICES[id.toLowerCase()] || listPriceFor(id))) throw new Error(`"${id}" is a built-in model id${engine === 'copilot' ? ` — Copilot's own models are copilot/<id>, such as "copilot/${id}"` : ''}`);
+  if ((OWN_SIGNIN_ENGINES.includes(engine) || engine === 'copilot') && (CODEX_PRICES[id.toLowerCase()] || listPriceFor(id))) throw new Error(`"${id}" is a built-in model id${engine === 'copilot' ? `. Copilot's own models are copilot/<id>, such as "copilot/${id}"` : ''}`);
   // copilot/<id> names a Copilot built-in (model-env.mjs COPILOT_MODEL_PREFIX): only a Copilot row may take one.
-  if (engine !== 'copilot' && id.toLowerCase().startsWith('copilot/')) throw new Error(`"${id}" names a Copilot model — a copilot/ id is for the Copilot engine`);
+  if (engine !== 'copilot' && id.toLowerCase().startsWith('copilot/')) throw new Error(`"${id}" names a Copilot model; a copilot/ id is for the Copilot engine`);
   const why = modelIdProblem(engine, id);   // a Goose or OpenCode id is provider/model, so it never collides with a built-in
   if (why) throw new Error(why);
 }
@@ -2704,7 +2734,7 @@ function assertEnvPairs(env, { allowNull = false } = {}) {
 export function assertTestSettingsAccess() {
   if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) {
     throw new Error(
-      'global model catalog write under the node:test runner — sandbox HOME/USERPROFILE ' +
+      'global model catalog write under the node:test runner; sandbox HOME/USERPROFILE ' +
       'and set WORCA_TEST_ALLOW_HOME_FALLBACK=1 (tests must never touch the real ~/.worca-cc)'
     );
   }
@@ -2728,7 +2758,7 @@ function assertUpstreamEnvCompatible(env, upstream) {
   if (!upstream) return;
   const clash = upstreamEnvConflict(env);
   if (clash) {
-    throw new Error(`env key ${JSON.stringify(clash)} cannot be set on a model with an upstream — the bridge sets it (remove it or drop the upstream)`);
+    throw new Error(`env key ${JSON.stringify(clash)} cannot be set on a model with an upstream; the bridge sets it (remove it or drop the upstream)`);
   }
 }
 
@@ -2820,7 +2850,7 @@ async function applyGlobalModelUpdate(id, { label, efforts, env, cost, upstream,
   if (idx === -1) throw new Error(`unknown model id ${JSON.stringify(vid)}`);
   const current = sanitizeGlobalModel(models[idx]);
   const curEngine = MODEL_ENGINES.includes(current.engine) ? current.engine : 'claude';
-  if (engine !== undefined && assertModelEngine(engine) !== curEngine) throw new Error("a model's engine cannot change — delete it and add it again");
+  if (engine !== undefined && assertModelEngine(engine) !== curEngine) throw new Error("a model's engine cannot change; delete it and add it again");
 
   let nextLabel = current.label;
   if (label !== undefined) {
@@ -2907,7 +2937,7 @@ const PROVIDER_DEFAULT_BASE_URL = Object.freeze({ openai: 'https://api.openai.co
 function sanitizeProvider(name, raw) {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const out = {};
-  const warn = (k, why) => console.warn(`[worca] providers.${name}.${k}: ${why} — ignored`);
+  const warn = (k, why) => console.warn(`[worca] providers.${name}.${k}: ${why}; ignored`);
   for (const k of PROVIDER_SECRET_KEYS[name]) {
     if (r[k] === undefined) continue;
     if (typeof r[k] === 'string' && r[k].trim()) out[k] = r[k].trim();
@@ -3269,7 +3299,7 @@ export async function updateProvider(name, patch = {}, { dryRun = false, expectC
     if (expectCopilotHost === undefined) return;
     // A device-flow sign-in commits its token here: refuse when the GitHub host moved since it began.
     const stored = isObj(settings.providers) && isObj(settings.providers.copilot) ? settings.providers.copilot : {};
-    if (copilotBlockHost(stored) !== (expectCopilotHost || 'github.com')) throw Object.assign(new Error('the Copilot GitHub host changed during the sign-in — start it again'), { code: 'HOST_CHANGED' });
+    if (copilotBlockHost(stored) !== (expectCopilotHost || 'github.com')) throw Object.assign(new Error('the Copilot GitHub host changed during the sign-in; start it again'), { code: 'HOST_CHANGED' });
   };
   let recheck = NO_RECHECK;
   if (!dryRun) {
@@ -3339,7 +3369,7 @@ function sanitizeSpeech(raw) {
     for (const k of SPEECH_FIELDS[kind]) {
       if (side[k] === undefined) continue;
       const why = speechFieldError(k, side[k], kind);
-      if (why) console.warn(`[worca] providers.speech.${kind}.${k}: ${why} — ignored`);
+      if (why) console.warn(`[worca] providers.speech.${kind}.${k}: ${why}; ignored`);
       else out[kind][k] = normSpeechField(k, side[k]);
     }
   }
@@ -3430,7 +3460,7 @@ function sanitizeImages(raw, { quiet = false } = {}) {
     if (r[k] === undefined) continue;
     const why = imagesFieldError(k, r[k]);
     if (!why) out[k] = normImagesField(k, r[k]);
-    else if (!quiet) console.warn(`[worca] providers.images.${k}: ${why} — ignored`);
+    else if (!quiet) console.warn(`[worca] providers.images.${k}: ${why}; ignored`);
   }
   return out;
 }
@@ -3511,7 +3541,7 @@ function sanitizeSound(raw, { quiet = false } = {}) {
     if (r[k] === undefined) continue;
     const why = soundFieldError(k, r[k]);
     if (!why) out[k] = r[k].trim();
-    else if (!quiet) console.warn(`[worca] providers.sound.${k}: ${why} — ignored`);
+    else if (!quiet) console.warn(`[worca] providers.sound.${k}: ${why}; ignored`);
   }
   return out;
 }
@@ -3600,7 +3630,7 @@ function sanitizeOpenRouter(raw, { quiet = false } = {}) {
   for (const k of OPENROUTER_FIELDS) {
     if (r[k] === undefined) continue;
     const why = openRouterFieldError(k, r[k]);
-    if (why) { if (!quiet) console.warn(`[worca] providers.openrouter.${k}: ${why} — ignored`); continue; }
+    if (why) { if (!quiet) console.warn(`[worca] providers.openrouter.${k}: ${why}; ignored`); continue; }
     const v = openRouterStoredValue(k, r[k]);
     if (v !== undefined) out[k] = v;
   }
@@ -3673,7 +3703,7 @@ export function uiLevel() {
   const v = readSettings().uiLevel;
   if (v === undefined) return null;
   if (isUiLevel(v)) return v;
-  console.warn(`[worca] invalid uiLevel ${JSON.stringify(v)} — using the default`);
+  console.warn(`[worca] invalid uiLevel ${JSON.stringify(v)}; using the default`);
   return null;
 }
 
@@ -3736,7 +3766,7 @@ export function storedFlags() {
 /** Persist the whole stored flag map; the caller has already dropped defaults and unknown keys. Empty ⇒ the key goes. */
 export async function writeStoredFlags(map) {
   if (homeGuarded()) {
-    throw new Error('feature-flag write under the node:test runner — sandbox HOME/USERPROFILE '
+    throw new Error('feature-flag write under the node:test runner; sandbox HOME/USERPROFILE '
       + 'and set WORCA_TEST_ALLOW_HOME_FALLBACK=1 (tests must never touch the real ~/.worca-cc)');
   }
   const settings = readSettings();
@@ -3880,7 +3910,7 @@ export async function setScheduleDefaults(patch = {}) {
 }
 
 /** The person a Chat home pin list belongs to: the signed-in name lowercased, '' for a local or operator install. */
-const pinsPersonKey = (person) => String(person ?? '').trim().toLowerCase();
+export const pinsPersonKey = (person) => String(person ?? '').trim().toLowerCase();
 function pinsMap(settings) {
   const m = settings.chatHomePins;
   // A null-prototype copy: a person named "__proto__" stays an ordinary key.
@@ -3951,7 +3981,7 @@ export function guidePrefsFor(person) {
 
 /** A prefs patch: an object of one or more of on, offerSeen, rowsOpen, each a boolean. Throws { code: 'BAD_GUIDE_PREFS' }. */
 export function assertGuidePrefsInput(patch) {
-  const bad = () => Object.assign(new Error('Guide preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
+  const bad = () => Object.assign(new Error('Refiner preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw bad();
   const keys = Object.keys(patch);
   if (!keys.length) throw bad();
@@ -3975,6 +4005,33 @@ export async function setGuidePrefsFor(person, patch) {
   settings.answererProfiles = map;
   await persistSettings(settings);
   return guidePrefsFor(person);
+}
+
+// The Story's once-only sentence (flag shaperSmallRuns): `storyIntroSeen` in the person's answerer record, outside the
+// Guide prefs. Person keys claimed in this process, set before any write so two stories stored at once get one sentence.
+const storyIntroClaimed = new Set();
+
+/** True exactly once per person: when their first story is stored. Marks the record (keeping every other key). False
+ *  when already marked or claimed, under the test home guard, or when the write fails (the claim is kept: at worst one
+ *  sentence missed, never two). Never throws. */
+export async function claimStoryIntro(person) {
+  try {
+    if (homeGuarded()) return false;
+    const key = pinsPersonKey(person);
+    if (storyIntroClaimed.has(key)) return false;
+    storyIntroClaimed.add(key);
+    const settings = readSettings();
+    const map = answererMap(settings);
+    const record = map[key] && typeof map[key] === 'object' && !Array.isArray(map[key]) ? { ...map[key] } : {};
+    if (record.storyIntroSeen === true) return false;
+    record.storyIntroSeen = true;
+    map[key] = record;
+    settings.answererProfiles = map;
+    await persistSettings(settings);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Local tag dimensions (Settings › Tags): used when the run target's team policy sets none. Never throws. */

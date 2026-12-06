@@ -88,7 +88,7 @@ test('normalisation edges: hard reads as soft/default with a warning; a newer sc
     { name: 'hard is reserved: accepted with a warning, effectiveKind downgrades it', run: () => {
       const { entry, warning } = normalizeEntry('cost.pipelineLimitUsd', { kind: 'hard', value: 10 });
       assert.equal(entry.kind, 'hard');
-      assert.match(warning, /not enforced by this version — treated as soft/);
+      assert.match(warning, /not enforced by this version; treated as soft/);
       assert.equal(effectiveKind(fieldMeta('cost.pipelineLimitUsd'), 'hard'), 'soft');
       const d = normalizeEntry('cost.resetPeriod', { kind: 'hard', value: 'weekly' });
       assert.match(d.warning, /treated as default/);
@@ -146,6 +146,14 @@ test('helpers: tierRank, semverAtLeast, looksLikeSecret', () => {
   // Both Azure DevOps PAT shapes (84-char with AZDO, 52-char base32): the long opaque token rule covers them.
   assert.equal(looksLikeSecret('A'.repeat(76) + 'AZDO' + 'abcd'), true);
   assert.equal(looksLikeSecret('abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst'), true);
+});
+
+test('metrics.showLevels is a bool of the default kind', () => {
+  const e = fieldMeta('metrics.showLevels');
+  assert.equal(e.type, 'bool'); assert.deepEqual(e.kinds, ['default']); assert.equal(e.group, 'runs');
+  assert.equal(validateValue(e, true), null);
+  assert.equal(validateValue(e, false), null);
+  assert.match(validateValue(e, 'yes'), /./);
 });
 
 test('ask.webEnabled / ask.webAllowedDomains', () => {
@@ -354,5 +362,5 @@ test('workspaceRuns: pr.slices is dropped with a warning, pr.open is kept', () =
   } });
   assert.deepEqual(doc.workspaceRuns['pr.open'], { kind: 'default', value: 'draft' });
   assert.equal(doc.workspaceRuns['pr.slices'], undefined);
-  assert.ok(warnings.includes('workspaceRuns.pr.slices: not allowed for workspace runs — dropped'), warnings.join(' | '));
+  assert.ok(warnings.includes('workspaceRuns.pr.slices: not allowed for workspace runs; dropped'), warnings.join(' | '));
 });

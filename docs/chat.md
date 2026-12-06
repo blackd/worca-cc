@@ -54,7 +54,7 @@ there.
 When a No-project message is clearly about one of your projects, Ask asks with a card: **Switch to <name>** or
 **Continue without project**. The same message continues once you choose. It never switches on its own.
 
-A project you create or add from a chat card, the chat home's **Add project** tile or the scope menu's **Add
+A project you create or add from a chat card, the chat home's **More actions › Add project** or the scope menu's **Add
 project…** becomes that chat's scope.
 
 ## Changes are cards you confirm
@@ -205,16 +205,18 @@ File paths and web links in answers, and the assistant's own tab tools, open in 
 ## Memory
 
 Say "remember …" or state a lasting preference, and Ask saves it to Worca's memory. Global memory is for how you
-work. Project memory is for facts about one repository. Pipeline agents load the same memory. You can view, edit,
-delete or restore it on Settings › **Memory** and on a project's **Memory** tab. More in [Memory](memory.md).
+work. Project memory is for facts about one repository. Pipeline agents load the same memory. You can view, edit or
+delete a note, and restore an earlier snapshot of the notes, on Settings › **Memory** and on a project's **Memory**
+tab. More in [Memory](memory.md).
 
 - A run loads memory as it was when the run started, and a resume loads that same set. Each step records which set
   it loaded (a sha256 in the step record; the files are in the run's `memory.json`).
-- Pipeline agents never change memory themselves. A note they write waits under **Proposed by runs** on the Memory
-  page (or `worca memory proposals`) until you approve or reject it.
+- A pipeline agent writes its notes into memory itself, after each step of the run. A run in a sandbox (Docker or
+  E2B) proposes them instead: they wait under **Waiting for approval** on the Memory page (or
+  `worca memory proposals`) until you approve or reject them.
 - A note with `roles: reviewer` (agent keys, comma-separated; `ask` is the chat) loads only into those agents.
 - **Run without memory** on the New run page (`--no-memory`, or `noMemory: true` in `POST /api/run`) starts a run
-  that loads none, to compare runs with and without it.
+  that loads none and writes none, to compare runs with and without it.
 - Pipeline agents on Claude load only the project's own Claude Code settings, not your `~/.claude` hooks, plugins or
   skills. The project setting **Runs load my Claude Code setup** brings them back.
 
@@ -227,6 +229,6 @@ Whisper and Kokoro run in the browser, so audio never leaves the computer. You c
 own speech server. Voice needs `https://` or `localhost`. It listens in about 99 languages, and the built-in voice
 speaks English. See [Voice mode](speech.md) and [Voice languages](speech-languages.md).
 
-![The Chat page with its chat list: a finished "Paginate the search endpoint" run card for nimbus-crm with elapsed time, cost, its workflow graph and the result — Ready to ship, +29 −2 across 4 files, the top changed files listed — then a follow-up answer about the docs repository](screenshots/ask-worca.png)
+![The Chat page with its chat list: a finished "Paginate the search endpoint" run card for nimbus-crm with elapsed time, cost, its workflow graph and the result (Ready to ship, +29 −2 across 4 files, the top changed files listed) then a follow-up answer about the docs repository](screenshots/ask-worca.png)
 
 ![Chat agent mode: the chat "Run the CRM tests" with a Command card for npm test in nimbus-crm · main, exit 0, its 13-line output open showing one passing test, and the answer below it, beside the Terminal pane on the right with the chat's tab and the same bash session's npm test output](screenshots/ask-terminal.png)

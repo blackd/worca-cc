@@ -18,6 +18,7 @@ import { mkdir, readFile, writeFile, rm, rename, readdir, stat, cp, lstat, realp
 import { join, resolve, sep, basename, dirname, relative, isAbsolute } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 
 export const RUN_MANIFEST_FILE = 'run.json';
 
@@ -34,6 +35,14 @@ export const RUN_ROOT_KNOWN_SET = new Set(['CLAUDE.md', 'mcp.json', RUN_MANIFEST
 /** The scratch folder of a detached run, null without a run root. PURE. */
 export function runScratchDir(runRoot) {
   return typeof runRoot === 'string' && runRoot ? join(runRoot, RUN_SCRATCH_DIR) : null;
+}
+
+/** Where Playwright puts its browser sockets in a run whose TMPDIR is the scratch folder. A socket path may be 103 bytes,
+ *  and `<scratch>/pw-<hash>/<domain>/<hash>.sock` under a deep run root is longer ("Socket directory path is too long"),
+ *  so the sockets stay in the server's own temp dir, in a folder per OS user as Playwright's default is. A value already set wins. */
+export function playwrightSocketsDir(env = process.env) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
+  return typeof env.PWTEST_SOCKETS_DIR === 'string' && env.PWTEST_SOCKETS_DIR ? env.PWTEST_SOCKETS_DIR : join(tmpdir(), `worca-pw-${uid}`);
 }
 
 /** Removes a run's scratch folder, whatever else keeps the run root. Never throws. */
@@ -311,7 +320,7 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
           await writeFile(dest, live + '\n', 'utf8');
         }
         warnings.push(
-          `agent modified the worca-cc CLAUDE.md section in \`${e.path}\`; the block is disposable — ` +
+          `agent modified the worca-cc CLAUDE.md section in \`${e.path}\`; the block is disposable; ` +
           `rescued to \`${dest || '(no pipeline dir)'}\`; apply it to \`${e.source || 'the real dir'}\` manually if intended.`,
         );
         continue;
@@ -339,7 +348,7 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
         ? ` (not copied: over ${RESCUE_MAX_FILE_BYTES / 1024 / 1024} MB or unreadable: ${skipped.slice(0, 5).map((f) => `\`${f}\``).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''})`
         : '';
       warnings.push(
-        `agent modified ${label}; the mount is disposable — rescued the ${changed.length} changed file(s) to \`${dest || '(no pipeline dir)'}\`${left}; ` +
+        `agent modified ${label}; the mount is disposable; rescued the ${changed.length} changed file(s) to \`${dest || '(no pipeline dir)'}\`${left}; ` +
         `apply it to \`${e.source || 'the real dir'}\` manually if intended.`,
       );
     } catch { /* rescue is best-effort per entry */ }

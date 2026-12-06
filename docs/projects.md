@@ -9,8 +9,8 @@ and the team features that belong to it. Where Worca keeps what it records about
 
 ## Add a project
 
-Click **Add project** at the top of the Projects page. On Chat home the same dialog opens from the **Add project**
-tile of the quick-action row ([chat-home.md](chat-home.md)). The dialog has three tabs and opens on **New**.
+Click **Add project** at the top of the Projects page. On Chat home the same dialog opens from **More actions › Add project**
+([chat-home.md](chat-home.md)). The dialog has three tabs and opens on **New**.
 
 | Tab | Use it to | What you fill in |
 |---|---|---|
@@ -50,7 +50,7 @@ A project's page has tabs. Overview is always there; the others appear as you mo
 |---|---|
 | **Overview** | the project at a glance: its branch, how many runs it has had, the last run, and **Start one** when there are none yet |
 | **Team** | the two team features of this project: **Team metrics** and **Team policy**, each with its own set-up button ([team-metrics.md](team-metrics.md), [team-policy.md](team-policy.md)) |
-| **Memory** | the notes Worca keeps for this project and the ones runs propose ([memory.md](memory.md)) |
+| **Memory** | the notes Worca keeps for this project, which its runs read and write, and the ones runs in a sandbox propose ([memory.md](memory.md)) |
 | **Settings** | this project's own settings, its **Away mode for this project** card, and the agent-readiness checks you can skip for it ([away-mode.md](away-mode.md)) |
 | **Sets** | the connector sets and servers this project uses ([mcp-servers.md](mcp-servers.md)) |
 | **Actions** | what Worca does with a finished run of this project, with **Try it** to test one ([actions.md](actions.md)); hidden while git is not installed on this machine |

@@ -1,7 +1,7 @@
 // test/ask-engine-ui.test.mjs — the panel's engine helpers (cascading-settings-design.md §6 Ask, D12, D16).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, needsHarness, SET_UP_HARNESS, moreHarnesses, notInstalledHarnesses, attachRefusal, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel } from '../ui/public/ask-engine.mjs';
+import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, needsHarness, SET_UP_HARNESS, moreHarnesses, notInstalledHarnesses, attachRefusal, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText, unavailableModels } from '../ui/public/ask-engine.mjs';
 import { chatSwitchChanges } from '../src/shared/engine-switch.mjs';
 
 const CAT = { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex' }] };
@@ -186,4 +186,23 @@ test('pickerEngineLabel: the Copilot engine is named as the Copilot CLI, so it n
   const models = [{ id: 'claude-opus-5-5' }, { id: 'copilot/gpt-5.5', engine: 'copilot' }];
   assert.deepEqual(pickerGroups(models).map((g) => g.label), ['Claude Code', 'GitHub Copilot CLI (beta)']);
   assert.equal(pickerEngineName(models, 'copilot'), 'GitHub Copilot CLI');
+});
+
+test('engineRefusalText reads refusals[engine]: the line naming the role to set, else null', () => {
+  const message = 'Set the Everyday tasks role in Models › Jobs: Chat has no model, because Claude Code isn\'t signed in.';
+  const cat = { ...CAT, refusals: { claude: { code: 'model-role-unset', message, role: 'everyday' } } };
+  assert.equal(engineRefusalText(cat, 'claude'), message);
+  assert.equal(engineRefusalText(cat, 'codex'), null);
+  assert.equal(engineRefusalText(CAT, 'claude'), null);
+  assert.equal(engineRefusalText(null, 'claude'), null);
+  assert.equal(engineRefusalText({ refusals: { claude: { message: '' } } }, 'claude'), null);
+});
+
+test('unavailableModels: the models a chat on the engine cannot take, with the reason; none from a catalog without any', () => {
+  const zen = { id: 'opencode/big-pickle', label: 'big-pickle', engine: 'opencode', reason: 'Zen needs the shell' };
+  const cat = { ...CAT, unavailable: [zen, { id: 'x', label: 'x', engine: 'goose', reason: 'r' }, null, { id: 7 }] };
+  assert.deepEqual(unavailableModels(cat, 'opencode'), [zen]);
+  assert.deepEqual(unavailableModels(cat, 'claude'), []);
+  assert.deepEqual(unavailableModels(CAT, 'opencode'), []);
+  assert.deepEqual(unavailableModels(null, 'opencode'), []);
 });

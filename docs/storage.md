@@ -53,6 +53,12 @@ project's working tree, so nothing is ever committed to your repo.
                                         v104: wf_test_example_projects and the project columns of wf_test_tries.
                                         v105: your criteria: wf_test_examples.criteria and .judge, wf_test_judgements,
                                         wf_test_judge_answers, wf_test_checker_rounds, wf_test_liked, wf_test_judge_ledger
+                                        v110: ask_threads.active_design_id (the chat's active design, when it
+                                        holds several; NULL = its newest design).
+                                        v111: expression indexes on scheduled_runs.request for a feature's
+                                        tickets (idx_scheduled_runs_slice_feature, _verify_feature).
+                                        v112: Shaper node picks of the other Shaper ids (config_workflow_nodes) move into
+                                        wf_shape; the old rows are removed; wires and feedbacks untouched.
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends
@@ -148,10 +154,25 @@ project's working tree, so nothing is ever committed to your repo.
     ledger/<runId>.json                  per-run team-metrics status for the History header (swept after 180 d)
     pr-cache.json                        Timeline: pull requests per repo#branch asked from gh (merged = final)
     tmp/enable-*                         transient staging for the orphan root commit
+  pr/                                    caches, safe to delete: the next refresh asks the host again
+    status.json  .lock                   PR status per project dir, branch and recorded PR URL, shared by every Worca
+                                         process. Written by the server's list and run reads (and at run end, and
+                                         after Worca's own push, create, ready or close); the CLI and Chat's run tools
+                                         only read it. An answer holds: merged for good; open 10 min; closed 1 day; no
+                                         PR 10 min if the run ended under a day ago, 1 h at 1 to 7 days, 1 day if
+                                         older; a never-pushed branch 1 day. An `unreadSince` mark means a PR could
+                                         exist and none was read ("PR status unknown"). Entries are pruned after
+                                         35 days, at most 5000
+    host-limits.json                     when each host's API limit resets, per host and resource (GitHub and GHE
+                                         `graphql` / `core`; Bitbucket and Azure DevOps `api`): from Retry-After,
+                                         x-ratelimit-reset or `gh api rate_limit`, else 15 min (5 s to 60 min). Written
+                                         by whichever process hits the limit; reads wait for it, writes never do
   policy/
     repos/<owner~repo>/                  git worktree of the project repo, detached at origin/worca-policy
     locks/<owner~repo>.lock              cross-process lock for enable / follow / publish
   memory/                               agent memory notes: global/ and projects/<projectKey>/
+    .history/<scope>/<snapshot>/        the Memory page's History: the last 20 snapshots of a scope (`global` or
+                                        `projects/<projectKey>`), each a copy of every note it had just before a change
   team-memory/                          team memory (phases 1a and 1b; projects/ only for projects with memory.team on)
     projects/<projectKey>/
       team.json                         last fetched snapshot of origin/worca-memory (what runs and chats load)
@@ -237,10 +258,10 @@ project's working tree, so nothing is ever committed to your repo.
 and plugin `secrets.json`, `proxy-login.json`, each 0600), then deletes `worca-vault.enc` and the OS key item (or
 `worca-vault.key`) and `secrets-notice.json`. Moved-aside copies stay. See [Secrets and the vault](secrets.md).
 
-Everything that used to be a per-run `.json`/`.md` control file —
+Everything that used to be a per-run `.json`/`.md` control file (
 `clarify.json`, `clarify-answers.json`, `*-review-cycleN.json`, `state.json`,
 `pipeline.md`, plus `meta.json` and the per-project `config.json` and global
-`workflows/*.json` — is a **row in `worca-cc.db`** instead. Only the
+`workflows/*.json`) is a **row in `worca-cc.db`** instead. Only the
 plan/review **markdown**, `prompt.md`, and `extras/` remain on disk (their
 existence is indexed in the database).
 
@@ -469,22 +490,22 @@ The Runs list's groups (runs redesign §3.3) are the one new named state of the 
 
 Because state is machine-wide and keyed by repo identity, **Runs** in the
 sidebar (and `GET /api/history`) lists live, scheduled and finished runs across
-every project on the machine — backed by indexed SQL queries.
+every project on the machine, backed by indexed SQL queries.
 
-![Runs page — runs from nimbus-crm, lumen-docs and nimbus-web grouped by project, one scheduled and one stopped, with the finished run Paginate the search endpoint open: Ready to ship, 17m 2s, $3.65, +29 −2 across 4 files](screenshots/history.png)
+![Runs page: runs from nimbus-crm, lumen-docs and nimbus-web grouped by project, one scheduled and one stopped, with the finished run Paginate the search endpoint open: Ready to ship, 17m 2s, $3.65, +29 −2 across 4 files](screenshots/history.png)
 
 ## First-launch migration
 
 The first time you run this version, Worca imports any pre-existing JSON state
 **found under `~/.worca-cc`** into `worca-cc.db` (in a single transaction) and
 moves the consumed files into a timestamped `~/.worca-cc/backup-<ts>/`
-directory (mirroring the old layout); this is one-way — the new version reads
+directory (mirroring the old layout); this is one-way; the new version reads
 only the database, so to roll back you stop Worca, restore the files from
 `backup-<ts>/`, and downgrade.
 
 There is **no** migration from the pre-rebrand home directory that older,
 differently-named releases used: this version only ever looks at `~/.worca-cc`,
 so if you are upgrading you must move your old state there **by hand before
-the first launch** — otherwise Worca simply starts up empty, with no warning.
+the first launch**; otherwise Worca simply starts up empty, with no warning.
 (Separately, any very old `<projectDir>/ai-artifacts/` directories from before
 the external-store change are left in place and ignored.)

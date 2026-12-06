@@ -367,7 +367,7 @@ test('Satisfies line per slice, Left out line, the requirements check row; Merge
   assert.deepEqual(sat(), [['s1', 'Satisfies: R-po-1, R-ux-1', 'outline-goal'], ['s2', 'Satisfies: R-qa-1', 'outline-goal']]);
   const left = $('[data-kind="left-out"]');
   assert.equal(left.className, 'outline-goal');
-  assert.equal(left.textContent, 'Left out: R-sec-1 — Moved to a later feature', 'an id not placed is the check row\'s');
+  assert.equal(left.textContent, 'Left out: R-sec-1: Moved to a later feature', 'an id not placed is the check row\'s');
   const row = $$('.plan-check-row').at(-1);
   assert.equal(row.classList.contains('ok'), false);
   assert.equal(row.querySelector('.plan-check-detail').textContent, 'R-ops-1 is in no run');
@@ -377,7 +377,7 @@ test('Satisfies line per slice, Left out line, the requirements check row; Merge
   rowMenu($$, 0).pick('Remove');
   assert.deepEqual(sat(), []);
   assert.equal($('[data-kind="left-out"]').textContent,
-    'Left out: R-sec-1 — Moved to a later feature; R-po-1 — Removed from the outline; R-ux-1 — Removed from the outline; R-qa-1 — Removed from the outline');
+    'Left out: R-sec-1: Moved to a later feature; R-po-1: Removed from the outline; R-ux-1: Removed from the outline; R-qa-1: Removed from the outline');
   const plain = setup();
   assert.equal(plain.$$('[data-kind="satisfies"]').length, 0);
   assert.equal(plain.$('[data-kind="left-out"]').hidden, true);
@@ -757,6 +757,17 @@ test('B4 phone width: the Split\'s fold lines wrap inside the card (the challeng
 });
 
 // ── Slice 11 (R-po-6): the Split row's Starts from names the runs ────────────────────────────────────────────────────
+test('Effort: the Split card\'s level row reads "Effort" with the flag on and "Care" with it off; the value is unchanged', () => {
+  try {
+    for (const [on, word] of [[true, 'Effort'], [false, 'Care']]) {
+      applyFlags({ shaperSmallRuns: on }, doc);
+      const { $ } = setup({ pq: srAsk(SR_PASS) });
+      assert.equal($('.split-care .rd-kv-k').textContent, word);
+      assert.equal($('.split-care .rd-kv-v').textContent, 'Balanced · chosen at the start');
+    }
+  } finally { applyFlags({ shaperSmallRuns: false }, doc); }
+});
+
 const S11_IDS = ['R-po-1', 'R-po-2', 'R-po-3', 'R-po-4', 'R-po-5', 'R-po-6', 'R-po-7'];
 const s11Outline = () => ({ why: 'w', agreed: S11_IDS.map((id) => ({ id, text: `text of ${id}` })), leftOut: [], confirmed: [],
   slices: S11_IDS.map((id, i) => srSlice(`s${i + 1}`, [id], { dependsOn: i === 6 ? ['s6', 's4'] : i === 1 ? ['s1'] : [] })) });

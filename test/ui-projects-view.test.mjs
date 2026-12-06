@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast, toastTitles, cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { assertRunIcon } from './helpers/run-icon.mjs';
 import { backdropClick, dragOut, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 
 // The one fake socket of the shared app (below): a frame sent through `WSStub.last._listeners.message` reaches the app.
@@ -350,6 +351,22 @@ test('projects-changed while a page is open: the list rebuilds and the page stay
   assert.equal(doc.getElementById('proj-shell').classList.contains('detail-open'), false, 'closed');
   assert.equal(window.location.hash, '#projects');
   assert.match(lastToast(doc).title, /project "alpha" was removed/);
+});
+
+test('readiness toast leaves when its project is removed in any tab', async () => {
+  const { window } = await boot();                       // empty storage: no once-only guard yet
+  const doc = window.document;
+  const recv = (m) => app.wsBox.ws.dispatch('message', { data: JSON.stringify(m) });
+  for (const key of ['a', 'b']) recv({ type: 'readiness-added', projectKey: key, name: key, engine: 'Codex' });
+  const titles = ['a is missing agent instructions for Codex', 'b is missing agent instructions for Codex'];
+  assert.deepEqual(toastTitles(doc), titles);
+  recv({ type: 'projects-changed', action: 'deleted' });  // names no project: nothing to drop
+  assert.deepEqual(toastTitles(doc), titles);
+  recv({ type: 'projects-changed', action: 'created', key: 'a' });
+  assert.deepEqual(toastTitles(doc), titles);
+  recv({ type: 'projects-changed', action: 'deleted', key: 'a' });
+  assert.deepEqual(toastTitles(doc), [titles[1]]);
+  await tick(); await tick();
 });
 
 test('memory deep link opens the file on the Memory tab; the Memory pill is hash-first with one scope load; the Overview pill hides (not tears down) the section', async () => {
@@ -1011,7 +1028,7 @@ test('Memory › Team: Compare sends the reviewed hashes and opens again on STAL
   await compare('docs');
   click(window, modal.querySelector('.mem-cmp-keep'));
   for (let i = 0; i < 10; i++) await tick();
-  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'docs.md: your version is blocked — the Team view says why']);
+  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'docs.md: your version is blocked; the Team view says why']);
 });
 
 test('Memory › Team: Undo asks first and says what it put back; Remove from team of a team-only note promises no local copy; a STALE Share warns and opens the review again; a Share that cannot fetch first says why in the dialog', async () => {
@@ -1052,7 +1069,7 @@ test('Memory › Team: Undo asks first and says what it put back; Remove from te
   click(window, modal.querySelector('.mem-seed-submit'));
   for (let i = 0; i < 10; i++) await tick();
   assert.ok(calls.includes('POST /seed'));
-  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'Some notes changed since you opened this — review them again.']);
+  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'Some notes changed since you opened this. Review them again.']);
   assert.deepEqual([previews, modal.classList.contains('hidden')], [2, false]);
   assert.equal(modal.querySelector('.mem-seed-check[data-name="conv"]').checked, false, 'the review starts again');
   seedReply = { status: 502, body: { error: 'Could not reach the team branch to check it before sharing (fatal: unable to access) — try again.', code: 'FETCH_FAILED' } };
@@ -1111,7 +1128,7 @@ test('Memory › Team: one request at a time — while a Compare side, an Undo o
   replies.shift()();
   await settle();
   assert.equal(modal.classList.contains('hidden'), true);
-  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'build.md: your version waits to be pushed — the Team view says why'], 'its push failed: not shared yet');
+  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'build.md: your version waits to be pushed; the Team view says why'], 'its push failed: not shared yet');
   // Undo: while it runs, a second Undo — or any other control — waits.
   click(window, sec.querySelector('.mem-team-undo'));
   click(window, doc.getElementById('confirm-ok'));
@@ -1429,4 +1446,18 @@ test('E10: the Overview line "Your team shares memory for this repository" — a
   assert.equal(line(), null);
   await projectsChanged();
   assert.equal(line(), null, 'Not now holds');
+});
+
+test('a project with no runs: the header\'s New run and the Overview\'s "Start one" lead with the run icon', async () => {
+  // A project of its own: the shared app keeps the history rows earlier tests loaded.
+  const gamma = { name: 'gamma', path: '/Users/me/dev/gamma', exists: true, key: 'gamma-00000003' };
+  const { window } = await boot({
+    fetchHandler: (u) => (u.includes('/api/projects')
+      ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [...PROJECTS, gamma] }) })
+      : null),
+  });
+  await goHash(window, 'projects/gamma-00000003');
+  const detail = window.document.querySelector('#proj-detail');
+  assertRunIcon(detail.querySelector('.pd-new'), 'New run');
+  assertRunIcon(detail.querySelector('.pd-ov-start'), 'Start one');
 });

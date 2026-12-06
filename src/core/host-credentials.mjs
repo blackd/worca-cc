@@ -9,6 +9,7 @@ import { stripFamilyCredentials, familyConfigured } from './gitea-family-credent
 import { giteaEnv } from './gitea-credentials.mjs';
 import { forgejoEnv } from './forgejo-credentials.mjs';
 import { codebergEnv } from './codeberg-credentials.mjs';
+import { bitbucketServerEnv, stripBitbucketServerCredentials, readBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
 
 /**
  * Tracker tokens worca never hands to a child: the documented {"$env":…} targets of task-source plugin token
@@ -40,7 +41,7 @@ export function registerHostSecretEnv(re) {
 }
 export const isBackendSecret = (k) => BACKEND_SECRET_ENV.some((re) => re.test(k));
 export function stripHostCredentials(env) {
-  const out = stripTrackerTokens(stripFamilyCredentials(stripBitbucketCredentials(stripAzureCredentials(stripGithubCredentials(env)))));
+  const out = stripTrackerTokens(stripFamilyCredentials(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(stripGithubCredentials(env))))));
   for (const k of Object.keys(out)) if (isBackendSecret(k)) delete out[k];
   return out;
 }
@@ -62,6 +63,7 @@ export function hostLookupNeeded({ push = false, env = process.env } = {}) {
     || readAzureCredentials(env).mode !== 'none'
     || readBitbucketCredentials(env).mode !== 'none'
     || familyConfigured(env)
+    || readBitbucketServerCredentials(env).mode !== 'none'
     || (push && asPersonMode(env) !== null);
 }
 
@@ -77,10 +79,12 @@ export async function gitEnvFor(role, remoteUrl, { base, githubEnvImpl = githubE
   switch (forgeOf(p)) {
     case 'github': {
       const r = await githubEnvImpl(role, { ...githubOpts, ...(base ? { base } : {}), repo: `${p.owner}/${p.repo}` });
-      return { ...r, env: stripTrackerTokens(stripFamilyCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env)))) };
+      return { ...r, env: stripTrackerTokens(stripFamilyCredentials(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env))))) };
     }
-    case 'azure': return { env: stripTrackerTokens(stripFamilyCredentials(stripBitbucketCredentials(azureEnv(role, env0)))), error: null };
-    case 'bitbucket': return { env: stripTrackerTokens(stripFamilyCredentials(bitbucketEnv(role, env0))), error: null };
+    case 'azure': return { env: stripTrackerTokens(stripFamilyCredentials(stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv(role, env0))))), error: null };
+    case 'bitbucket': return { env: stripTrackerTokens(stripFamilyCredentials(stripBitbucketServerCredentials(bitbucketEnv(role, env0)))), error: null };
+    // Its own env strips the hosts it knows; the Gitea family's tokens are stripped here.
+    case 'bitbucket-server': return { env: stripTrackerTokens(stripFamilyCredentials(bitbucketServerEnv(role, p.host, env0))), error: null };
     // The family's env is per host: the remote's host picks the token.
     case 'gitea': return { env: stripTrackerTokens(giteaEnv(role, p.host, env0)), error: null };
     case 'forgejo': return { env: stripTrackerTokens(forgejoEnv(role, p.host, env0)), error: null };
@@ -97,5 +101,5 @@ export async function gitEnvFor(role, remoteUrl, { base, githubEnvImpl = githubE
  */
 export async function githubOnlyEnv(role, opts = {}) {
   const r = await githubEnv(role, opts);
-  return { ...r, env: stripTrackerTokens(stripFamilyCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env)))) };
+  return { ...r, env: stripTrackerTokens(stripFamilyCredentials(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env))))) };
 }

@@ -267,6 +267,11 @@ if [ -n "${WORCA_BB_READ_TOKEN:-}${WORCA_BB_WRITE_TOKEN:-}" ]; then
 elif [ -n "${WORCA_BB_TOKEN:-}" ]; then
   log "Bitbucket: one token for clone, push and PRs, per call"
 fi
+if [ -n "${WORCA_BB_SERVER_READ_TOKEN:-}${WORCA_BB_SERVER_WRITE_TOKEN:-}" ]; then
+  log "Bitbucket Server: split read/write tokens, per call (host allowlist WORCA_BB_SERVER_HOSTS)"
+elif [ -n "${WORCA_BB_SERVER_TOKEN:-}" ]; then
+  log "Bitbucket Server: one token for clone, push and PRs, per call (host allowlist WORCA_BB_SERVER_HOSTS)"
+fi
 if [ -n "${WORCA_GITEA_HOSTS:-}" ]; then
   log "Gitea and Forgejo: hosts ${WORCA_GITEA_HOSTS}, one token per host (WORCA_GITEA_TOKEN_<HOST>), per call"
 fi

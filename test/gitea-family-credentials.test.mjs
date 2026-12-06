@@ -61,6 +61,11 @@ const rows = () => checkRows([
       const s = stripFamilyCredentials(ENV);
       assert.deepEqual(Object.keys(s).filter((k) => k.startsWith('WORCA_')).sort(), ['WORCA_ADO_TOKEN', 'WORCA_BB_TOKEN', 'WORCA_GITEA_HOSTS']);
       assert.deepEqual(Object.keys(stripAllForgeCredentials(ENV)).filter((k) => /^(GH_|WORCA_)/.test(k)).sort(), ['WORCA_GITEA_HOSTS']);
+      // A git call to a family host carries no Bitbucket Server token either.
+      const BBS = { ...ENV, WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 'bbs', WORCA_BB_SERVER_READ_TOKEN: 'bbs-r', WORCA_BB_SERVER_WRITE_TOKEN: 'bbs-w' };
+      for (const env of [giteaEnv('write', 'pgit.example.org', BBS), forgejoEnv('read', 'forge.example.org', BBS), codebergEnv('read', BBS)]) {
+        assert.deepEqual(Object.keys(env).filter((k) => /^WORCA_BB_SERVER_.*TOKEN/.test(k)), []);
+      }
     } },
     { name: 'withFamilyReadTokens: tokens from the source env, one helper per host with a read token, Codeberg included', run: () => {
       const e = withFamilyReadTokens(stripAllForgeCredentials(ENV), ENV);

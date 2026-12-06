@@ -137,6 +137,8 @@ function rowToTicket(r, { withRequest = false } = {}) {
     updatedBy: r.updated_by || null,
     summary: summarizeRequest(request),
     ...(r.preset_id ? { presetId: r.preset_id } : {}),
+    // The extra run a series' Run now added (runScheduleNow), not an occurrence of the series.
+    ...(r.schedule_id && request.internal?.extraRun === true ? { extraRun: true } : {}),
   };
   if (withRequest) t.request = request;
   return t;
@@ -316,7 +318,7 @@ export function updateTicket(id, { runAtMs, ifMissed, graceMin, after, afterPoli
     const why = resumeWaitError(chained, t.resumePipelineId);
     if (why) throw new Error(`updateTicket: ${why}`);
   }
-  if (chained && chained.kind === 'ticket' && chained.id === t.id) throw new Error('updateTicket: a ticket cannot wait on itself — it is this run');
+  if (chained && chained.kind === 'ticket' && chained.id === t.id) throw new Error('updateTicket: a ticket cannot wait on itself; it is this run');
   // A cycle through a paused run's resume (T waits on A while A's resume waits on T) never fires either side.
   if (chained && waitReaches(chained, { ticketId: t.id })) {
     const ref = afterRefOf(chained.id);
@@ -863,10 +865,10 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
 export function resolveAfterRef(after, { projectDir = null, workspaceId = null, policy = 'done', selfId = null, isLive = null } = {}) {
   const id = after && typeof after === 'object' && typeof after.id === 'string' ? after.id.trim() : '';
   if (!id || !after || !AFTER_KINDS.includes(String(after.kind))) return { ok: false, error: 'after must be { kind: ticket | pipeline, id }' };
-  if (id.startsWith('sch_')) return { ok: false, error: 'after a repeating schedule is not supported — give the id of one of its runs' };
+  if (id.startsWith('sch_')) return { ok: false, error: 'after a repeating schedule is not supported; give the id of one of its runs' };
   const ref = afterRefOf(id);
   if (!ref) return { ok: false, error: `no run or scheduled run has id ${id}` };
-  if (ref.scheduleId) return { ok: false, error: 'after a repeating schedule is not supported — give the id of one of its runs' };
+  if (ref.scheduleId) return { ok: false, error: 'after a repeating schedule is not supported; give the id of one of its runs' };
   const name = `‘${ref.title || id.slice(0, 8)}’`;
   const wantKey = projectDir ? projectKey(projectDir) : null;
   if (isNoProjectKey(wantKey) || isNoProjectKey(ref.projectKey)) return { ok: false, error: NO_PROJECT_ERRORS.schedule };
@@ -882,7 +884,7 @@ export function resolveAfterRef(after, { projectDir = null, workspaceId = null, 
     if (waitReaches({ kind: ref.kind, id: ref.id }, { ticketId: selfId })) return { ok: false, error: `${name} already waits for this run` };
   }
   const p = predecessorState({ kind: ref.kind, id: ref.id }, { policy, isLive });
-  if (p.state === 'bad' || p.state === 'gone') return { ok: false, error: `${name} ${p.reason} — nothing to wait for` };
+  if (p.state === 'bad' || p.state === 'gone') return { ok: false, error: `${name} ${p.reason}; nothing to wait for` };
   return { ok: true, after: { kind: ref.kind, id: ref.id, title: ref.title || null, status: ref.status, pipelineId: ref.pipelineId || null } };
 }
 
@@ -939,15 +941,17 @@ function dropPendingTickets(scheduleId) {
  * Catch-up is bounded by construction: the next slot is always computed from `now`,
  * so a backlog is never replayed. A sub-daily series starts one late slot within its
  * grace; the passed slots are reported in one `missed` notification, never replayed.
+ * `after`: a slot the series already used, still ahead of `now` (an occurrence started
+ * early, a skipped one); the next slot comes after it, so it is never planned again.
  * @returns {object|null} the open ticket
  */
-export function materializeNext(scheduleId, { now = Date.now() } = {}) {
+export function materializeNext(scheduleId, { now = Date.now(), after = now } = {}) {
   const s = getSchedule(scheduleId, { withRequest: true });
   if (!s || s.status !== 'active') return null;
   const open = getDb().prepare(`SELECT * FROM scheduled_runs WHERE schedule_id = ? AND status IN (${OPEN_TICKET.map(() => '?').join(', ')}) AND forced = 0 ORDER BY run_at ASC LIMIT 1`)
     .get(scheduleId, ...OPEN_TICKET);
   if (open) return rowToTicket(open);
-  const next = nextOccurrence(s.rule, now, { firedCount: s.runsCount });
+  const next = nextOccurrence(s.rule, Math.max(now, after), { firedCount: s.runsCount });
   if (next == null) {
     getDb().prepare("UPDATE schedules SET status = 'ended', next_run_at = NULL, updated_at = ? WHERE id = ?").run(iso(now), scheduleId);
     addNotification({ kind: 'ended', severity: 'info', scheduleId, projectDir: s.projectDir, title: s.title, message: 'reached its end and will not run again.', now: new Date(now) });
@@ -1024,17 +1028,20 @@ export function skipNext(id, { now = Date.now(), by = undefined } = {}) {
   if (!row) return s;
   touchTicket(row.id, "status = 'skipped', fail_reason = 'skipped by user'", [], now, by);
   if (byOf(by)) getDb().prepare('UPDATE schedules SET updated_at = ?, updated_by = ? WHERE id = ?').run(iso(now), byOf(by), id);
-  materializeNext(id, { now: Math.max(now, Date.parse(row.run_at)) });
+  materializeNext(id, { now, after: Date.parse(row.run_at) });
   return getSchedule(id);
 }
 
-/** Start one extra occurrence now; the series itself does not shift. */
+/** Start one extra run now; the series itself does not shift. The ticket is marked `internal.extraRun`
+ *  (the ticket's `extraRun`): it is not an occurrence, so it never counts towards the series' end (#1485)
+ *  and gets a branch stamp of its own (#1486). */
 export function runScheduleNow(id, { now = Date.now(), by = undefined } = {}) {
   const s = getSchedule(id, { withRequest: true });
   if (!s || s.status === 'ended') return null;
+  const request = { ...(s.request || {}), internal: { ...(s.request?.internal || {}), extraRun: true } };
   return createTicket({
     scheduleId: id, title: s.title, projectDir: s.projectDir, workspaceId: s.workspaceId, runAtMs: now,
-    request: s.request, ifMissed: 'run', graceMin: s.graceMin, forced: true, presetId: s.presetId || null, createdBy: byOf(by) || s.createdBy, now,
+    request, ifMissed: 'run', graceMin: s.graceMin, forced: true, presetId: s.presetId || null, createdBy: byOf(by) || s.createdBy, now,
   });
 }
 
@@ -1304,8 +1311,10 @@ export async function runDueTickets({
         });
       }
       if (schedule) {
-        getDb().prepare('UPDATE schedules SET runs_count = runs_count + 1, updated_at = ? WHERE id = ?').run(iso(now), schedule.id);
-        materializeNext(schedule.id, { now });
+        // runs_count is what an end after N runs counts: occurrences only, never a Run now extra (#1485).
+        if (!t.extraRun) getDb().prepare('UPDATE schedules SET runs_count = runs_count + 1, updated_at = ? WHERE id = ?').run(iso(now), schedule.id);
+        // An occurrence started early (Run now on its ticket) has used its slot: the next run comes after it.
+        materializeNext(schedule.id, { now, after: Date.parse(t.runAt) });
       }
       out.fired.push(t.id);
       continue;
@@ -1375,7 +1384,7 @@ export function recordOutcome(ticketId, { status, pipelineId = null, reason = nu
   } else if (status === 'paused') {
     // A usage limit the engine hit says how to continue now: on another engine.
     const others = usageLimitSwitches({ reason, limitEngine }, readyEnginesCached());
-    const hint = others.length ? `${detail ? ' —' : ''} resume on ${engineList(others)} to continue now.` : '';
+    const hint = others.length ? `${detail ? ';' : ''} resume on ${engineList(others)} to continue now.` : '';
     if (reason) addNotification({ ...base, kind: 'run_paused', message: `paused (${String(reason).replace(/_/g, ' ')})${detail ? `: ${detail}` : '.'}${hint}` });
     setLastResult(t.scheduleId, 'paused', now);
   } else if (status === 'stopped') {

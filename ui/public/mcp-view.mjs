@@ -81,7 +81,7 @@ export function skillCountsText(x) {
 }
 /** A skill whose frontmatter declares hooks (user decision U1: shown, never refused). The words of P1's SKILL_HOOKS_TEXT
  *  (src/core/skills-registry/texts.mjs), which a ui/public module cannot import: test/ui-skills-view.test.mjs keeps them equal. */
-export const SKILL_HOOKS_TEXT = "declares hooks — they run shell commands outside Worca's guardrails when the skill is used";
+export const SKILL_HOOKS_TEXT = "declares hooks; they run shell commands outside Worca's guardrails when the skill is used";
 /** A POSIX shell script in the skill: badged "shell scripts — Windows" (spec §5 Isolation). */
 export const hasShellScripts = (x) => Array.isArray(x.scripts) && x.scripts.some((p) => /\.sh$/i.test(String(p)));
 /** A set's skill card state line (spec §6.2), in the server's reason order (views.mjs skillReason, the order the "Skills
@@ -139,7 +139,8 @@ export function collectFieldInputs(root) {
 }
 
 // ── the Connectors page controller ──────────────────────────────────────────────────────────────────
-export function createMcpView({ host, api, navigate, confirm, modal, sheet = null, doc = globalThis.document, now = () => Date.now(), notify = null }) {
+/** `howto`: the page's How it works button (how-it-works.mjs's); every paint puts the same element at the head's end. */
+export function createMcpView({ host, api, navigate, confirm, modal, sheet = null, doc = globalThis.document, now = () => Date.now(), notify = null, howto = null }) {
   const st = { view: 'sets', setId: 'general', sets: null, set: null, servers: null, skills: null, testing: new Set(), msg: '', msgKind: '',
     md: new Map(),   // SKILL.md: the text (or error) per skill id
     open: new Map(), loadErr: null,   // a server row's fold (`set|server` → open?); the list that could not be read
@@ -315,14 +316,14 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     msg.setAttribute('aria-live', 'polite');
     const body = st.view === 'sets' ? h(doc, 'div', 'cx-sets-page mk-browse') : catalogBody(st.view);
     if (st.view === 'sets') body.append(renderSetRail(doc, { sets: st.sets || [], setId: st.set ? st.set.set.id : st.setId, q: st.filters.sets.q }), setDetail());
-    const head = renderHead(doc, { tabs: renderTabs(doc, { view: st.view, counts: counts() }), actions: headActions() });
+    const head = renderHead(doc, { tabs: renderTabs(doc, { view: st.view, counts: counts() }), actions: headActions(), howto });
     host.replaceChildren(head, strip, msg, body);
     painted = where;
     const again = keep && keep.key && [...host.querySelectorAll(FOCUSABLE_KEYED)].find((x) => keyOf(x) === keep.key);
     if (again) {
       again.focus();
       if (keep.from != null && again.matches('input[type="text"], input[type="search"]')) { again.value = keep.value; again.setSelectionRange(keep.from, keep.to); }
-    }
+    } else if (howto && a === howto) howto.focus();   // the same button, moved to the new head: its focus moves with it
     if (stripRenderer) stripRenderer(strip);
   }
 

@@ -324,6 +324,46 @@ test('a series with an end condition ends and says so once', async () => {
   assert.throws(() => createSchedule({ projectDir: DIR, request: REQ, rule: { freq: 'daily', time: 'noon', tz: 'Europe/Berlin' } }), /HH:MM/);
 });
 
+test('Run now is an extra run: it does not use up a series that ends after N runs (#1485)', async () => {
+  const rule = { ...nightly, end: { type: 'count', count: 2 } };
+  const { schedule, ticket } = createSchedule({ title: 'Twice', projectDir: DIR, request: REQ, rule, now: T0 });
+  const extra = runScheduleNow(schedule.id, { now: T0 });
+  assert.equal(extra.extraRun, true);
+  assert.equal(ticket.extraRun, undefined, 'an occurrence is not an extra run');
+  await runDueTickets({ now: T0 + 1000, start: okStart() });
+  assert.equal(getTicket(extra.id).status, 'fired');
+  assert.equal(getSchedule(schedule.id).runsCount, 0, 'the extra run is not one of the series');
+
+  // Both planned occurrences still run; the series ends after the second.
+  await runDueTickets({ now: Date.parse(ticket.runAt) + 1000, start: okStart() });
+  assert.equal(getSchedule(schedule.id).status, 'active');
+  assert.equal(getSchedule(schedule.id).nextRunAt, '2026-09-20T00:00:00.000Z');
+  await runDueTickets({ now: Date.parse('2026-09-20T00:00:01Z'), start: okStart() });
+  const s = getSchedule(schedule.id);
+  assert.equal(s.runsCount, 2);
+  assert.equal(s.status, 'ended');
+});
+
+test('an occurrence started early is not planned again: the next run is the one after it', async () => {
+  const rule = { ...nightly, end: { type: 'count', count: 2 } };
+  const { schedule, ticket } = createSchedule({ title: 'Early', projectDir: DIR, request: REQ, rule, now: T0 });
+  assert.equal(ticket.runAt, '2026-09-19T00:00:00.000Z');
+  requestRunNow(ticket.id, { now: T0 });
+  await runDueTickets({ now: T0 + 1000, start: okStart() });
+  assert.equal(getTicket(ticket.id).status, 'fired');
+  let s = getSchedule(schedule.id);
+  assert.equal(s.runsCount, 1, 'an occurrence started early counts');
+  assert.equal(s.nextRunAt, '2026-09-20T00:00:00.000Z', 'not the slot that just ran');
+  assert.deepEqual(listTickets({ scheduleId: schedule.id }).map((t) => t.runAt), ['2026-09-20T00:00:00.000Z']);
+
+  // Nothing fires in the started slot; the series ends after its second run.
+  assert.deepEqual((await runDueTickets({ now: Date.parse(ticket.runAt) + 1000, start: okStart() })).fired, []);
+  await runDueTickets({ now: Date.parse('2026-09-20T00:00:01Z'), start: okStart() });
+  s = getSchedule(schedule.id);
+  assert.equal(s.runsCount, 2);
+  assert.equal(s.status, 'ended');
+});
+
 test('a ticket owned by a live `--wait` process is left alone; a dead owner hands it back', async () => {
   const mine = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, ownerPid: 4242, ownerHost: hostname(), now: T0 - HOUR });
   let out = await runDueTickets({ now: T0 + 1000, start: okStart(), pid: 1, pidAlive: (p) => p === 4242 });
@@ -532,7 +572,7 @@ test('error and stopped keep their gate under both policies, even with a stale r
 test('resolveAfterRef and afterRefOf: a resumable interrupted run is accepted under done, one without a point is refused as before; a cycle through its resume is refused', () => {
   seedPipelineRow({ id: 'p00000b1', title: 'Parked', status: 'interrupted', startedAt: new Date(T0).toISOString() });
   const on = { kind: 'pipeline', id: 'p00000b1' };
-  assert.equal(resolveAfterRef(on, {}).error, '‘Parked’ was interrupted — nothing to wait for', 'no point: refused under done');
+  assert.equal(resolveAfterRef(on, {}).error, '‘Parked’ was interrupted; nothing to wait for', 'no point: refused under done');
   assert.equal(resolveAfterRef(on, { policy: 'any' }).ok, true, 'no point: any still accepts it');
   assert.equal(afterRefOf('p00000b1').resumable, false);
   withPoint('p00000b1');
@@ -609,17 +649,17 @@ test('resolveAfterRef: every refusal has its sentence (incl. cycles at any depth
       const opts = { projectDir: DIR };
       assert.equal(resolveAfterRef(null, opts).error, 'after must be { kind: ticket | pipeline, id }');
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'zzz' }, opts).error, 'no run or scheduled run has id zzz');
-      assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'sch_deadbeef' }, opts).error, 'after a repeating schedule is not supported — give the id of one of its runs');
+      assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'sch_deadbeef' }, opts).error, 'after a repeating schedule is not supported; give the id of one of its runs');
       assert.match(resolveAfterRef({ kind: 'pipeline', id: 'p0000004' }, opts).error, /^‘Other’ targets another project; this run targets/);
       assert.match(resolveAfterRef({ kind: 'pipeline', id: 'w0000002' }, opts).error, /^‘Ws’ targets a workspace; this run targets a project$/);
       assert.match(resolveAfterRef({ kind: 'pipeline', id: 'p0000003' }, { workspaceId: 'ws_9' }).error, /targets a project; this run targets a workspace$/);
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'w0000003' }, { workspaceId: 'ws_1' }).error, '‘Ws2’ targets another workspace; this run targets ws_1');
-      assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'p0000005' }, opts).error, '‘Broken’ ended with an error — nothing to wait for');
+      assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'p0000005' }, opts).error, '‘Broken’ ended with an error; nothing to wait for');
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'p0000005' }, { ...opts, policy: 'any' }).ok, true, 'any: an ended run is fine');
       // An archived run (History's delete keeps the row, removes the branch) is gone — under either policy.
       seedPipelineRow({ id: 'p0000006', title: 'Archived', status: 'done', projectKey: projectKey(DIR), startedAt: new Date(T0).toISOString() });
       getDb().prepare("UPDATE pipelines SET archived_at = ? WHERE id = 'p0000006'").run(new Date(T0).toISOString());
-      assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'p0000006' }, { ...opts, policy: 'any' }).error, '‘Archived’ was archived — nothing to wait for');
+      assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'p0000006' }, { ...opts, policy: 'any' }).error, '‘Archived’ was archived; nothing to wait for');
       const ok = resolveAfterRef({ kind: 'pipeline', id: 'p0000003' }, opts);
       assert.deepEqual(ok, { ok: true, after: { kind: 'pipeline', id: 'p0000003', title: 'Refactor', status: 'running', pipelineId: 'p0000003' } });
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'w0000002' }, { workspaceId: 'ws_9' }).ok, true);
@@ -627,10 +667,10 @@ test('resolveAfterRef: every refusal has its sentence (incl. cycles at any depth
       const gone = createTicket({ projectDir: DIR, title: 'F', runAtMs: T0, request: REQ, now: T0 });
       getDb().prepare("UPDATE scheduled_runs SET status = 'fired' WHERE id = ?").run(gone.id);
       setTicketPipeline(gone.id, 'zzzzzzzz');
-      assert.equal(resolveAfterRef({ kind: 'ticket', id: gone.id }, opts).error, '‘F’ was removed — nothing to wait for');
+      assert.equal(resolveAfterRef({ kind: 'ticket', id: gone.id }, opts).error, '‘F’ was removed; nothing to wait for');
       // A ticket of a series cannot be waited for; a plain ticket can, by either kind word.
       const { ticket: occ } = createSchedule({ projectDir: DIR, title: 'Nightly', request: REQ, rule: nightly, now: T0 });
-      assert.equal(resolveAfterRef({ kind: 'ticket', id: occ.id }, opts).error, 'after a repeating schedule is not supported — give the id of one of its runs');
+      assert.equal(resolveAfterRef({ kind: 'ticket', id: occ.id }, opts).error, 'after a repeating schedule is not supported; give the id of one of its runs');
       const a = createTicket({ projectDir: DIR, title: 'A', runAtMs: T0 + HOUR, request: REQ, now: T0 });
       assert.equal(resolveAfterRef({ kind: 'ticket', id: a.id }, opts).after.status, 'scheduled');
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: a.id }, opts).after.kind, 'ticket', 'the kind is corrected from the row, never trusted');
@@ -1476,7 +1516,7 @@ test('a paused usage limit an engine hit says it can continue now on the other e
   recordOutcome(await fire('20'), { status: 'paused', reason: 'usage_limit', detail: 'free requests used up' });
   const msgs = listNotifications().filter((n) => n.kind === 'run_paused' && n.scheduleId === schedule.id).map((n) => n.message).reverse();
   assert.deepEqual(msgs, [
-    "paused (usage limit): You've hit your usage limit — resume on Claude Code, GitHub Copilot, Cursor, Gemini CLI, Goose, OpenCode or Qwen Code to continue now.",
+    "paused (usage limit): You've hit your usage limit; resume on Claude Code, GitHub Copilot, Cursor, Gemini CLI, Goose, OpenCode or Qwen Code to continue now.",
     'paused (usage limit): free requests used up',
   ]);
 });

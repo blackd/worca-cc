@@ -43,6 +43,7 @@ async function bootLive({ fetchHandler } = {}) {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
+  window.__shapeFeatureBurstMs = 0;   // the shape-feature burst pass fires on the next tick
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await new Promise((r) => setTimeout(r, 0));
   const showHistory = () => { window.location.hash = 'history'; window.dispatchEvent(new window.Event('hashchange')); };
@@ -593,4 +594,16 @@ test('s16: right after a held press, More ways to resume reads "Waiting for its 
     await ctx.settle(8);
     assert.equal(ctx.window.document.querySelector(MENU[page]).textContent, 'Waiting for its turn after run 3', page);
   }
+});
+
+test('project page Runs card: a running run counts once, as running now, never also as paused', async () => {
+  const { window } = await bootLive();
+  const { projectRunsLine } = window.__np;
+  // The history row of a run that is going now (status running / starting, or flagged live) is the same run the
+  // live count names: it must not also read "1 paused".
+  assert.equal(projectRunsLine([{ status: 'running' }], 1), '1 running now');
+  assert.equal(projectRunsLine([{ status: 'starting' }], 1), '1 running now');
+  assert.equal(projectRunsLine([{ status: 'paused', live: true }], 0), '1 paused');
+  assert.equal(projectRunsLine([{ status: 'done' }, { status: 'running' }, { status: 'paused' }], 1), '1 done · 1 paused · 1 running now');
+  assert.equal(projectRunsLine([{ status: 'failed' }, { status: 'aborted' }], 0), '1 stopped · 1 error');
 });

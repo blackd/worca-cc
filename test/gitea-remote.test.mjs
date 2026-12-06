@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseGiteaHosts, isGiteaHost, giteaApiOrigin, giteaPrUrl, parseGiteaPrUrl, parseGiteaIssueUrl } from '../src/shared/gitea-remote.mjs';
 import { CODEBERG_HOST, isCodebergHost, codebergPrUrl, parseCodebergPrUrl, parseCodebergIssueUrl } from '../src/shared/codeberg-remote.mjs';
-import { parseRemoteUrl, forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, watchablePrUrl, linkTargetOf, remoteRepoSlug, sameRepo, familyForgeOfHost, isFamilyForge, FAMILY_FORGES, FORGE_LABEL } from '../src/core/forge.mjs';
+import { parseRemoteUrl, forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, linkTargetOf, remoteRepoSlug, sameRepo, familyForgeOfHost, isFamilyForge, FAMILY_FORGES, FORGE_LABEL } from '../src/core/forge.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { setFlavour, _testing as flavours } from '../src/core/gitea-flavour.mjs';
@@ -81,15 +81,13 @@ const forgeRows = () => checkRows([
       assert.ok(isFamilyForge('forgejo') && !isFamilyForge('bitbucket'));
       assert.deepEqual([FORGE_LABEL.gitea, FORGE_LABEL.forgejo, FORGE_LABEL.codeberg], ['Gitea', 'Forgejo', 'Codeberg']);
     } },
-    { name: 'forgeOfPrUrl / prNumberFromUrl / prIdentity / parsePrRef / watchablePrUrl', run: () => {
+    { name: 'forgeOfPrUrl / prNumberFromUrl / prIdentity / parsePrRef', run: () => {
       const url = 'https://forge.example.org/a/b/pulls/4/files';
       assert.equal(forgeOfPrUrl(url), 'forgejo');
       assert.equal(prNumberFromUrl(url), 4);
       assert.deepEqual(prIdentity(url), { forge: 'forgejo', host: 'forge.example.org', owner: 'a', repo: 'b', number: 4, key: 'forge.example.org/a/b/pulls/4' });
       assert.deepEqual(prIdentity('https://codeberg.org/A/B/pulls/5'), { forge: 'codeberg', host: 'codeberg.org', owner: 'A', repo: 'B', number: 5, key: 'codeberg.org/a/b/pulls/5' });
       assert.deepEqual(parsePrRef('https://pgit.example.org/tests/worca-tests/pulls/7'), { kind: 'url', number: 7, key: 'pgit.example.org/tests/worca-tests/pulls/7', forge: 'gitea' });
-      assert.equal(watchablePrUrl(url), true);
-      assert.equal(watchablePrUrl('https://other.example.org/a/b/pulls/4'), false, 'an unlisted host is not watchable');
       assert.equal(forgeOfPrUrl('https://other.example.org/a/b/pulls/4'), null);
     } },
     { name: 'linkTargetOf: a PR or an issue on Codeberg and on a listed host names its repository; an unlisted host is null', run: () => {

@@ -5,13 +5,13 @@
 // built-in) is inherited, not re-implemented here.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskModels, askCatalog, validateModelEffort } from '../src/core/ask/models.mjs';
-import { PREDEFINED_MODELS, EFFORTS } from '../src/core/config.mjs';
+import { PREDEFINED_MODELS, EFFORTS, _setRoleAuthForTests, _resetRoleAuthForTests } from '../src/core/config.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // The real catalog reads settings.json under HOME (global models) and the
 // model_cost_flags table under WORCA_HOME — sandbox both so the bound-defaults
@@ -20,7 +20,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-ask-models-'));
+  sandboxHome = tmpDir('worca-ask-models-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -70,22 +70,74 @@ test('askCatalog: plugin entries survive with plugin/hasEnv/costUnreliable; proj
   assert.ok(!('secretsMissing' in cat.models[1]), 'a plugin model whose secret IS set carries no warning');
 });
 
-test('askCatalog: default comes from ASK_LIMITS, validated against the catalog', async () => {
-  const cat = await models.askCatalog();
-  assert.deepEqual(cat.default, { model: 'claude-opus-5-5', effort: 'high' });
+const SONNET55 = { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false, hasEnv: false };
+const withHome = async (settings, fn) => {
+  const prev = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  await mkdir(join(sandboxHome, '.worca-cc'), { recursive: true });
+  await writeFile(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify(settings));
+  try { return await fn(); } finally {
+    await writeFile(join(sandboxHome, '.worca-cc', 'settings.json'), '{}');
+    if (prev === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prev;
+    _resetRoleAuthForTests();
+  }
+};
+const catalogOf = (rows, extra = {}) => createAskModels({ listModels: async () => rows, pluginModels: () => [], secretStatus: () => [], ...extra });
 
-  // Default id gone -> first entry wins, effort clamped to what that entry offers.
-  const gone = createAskModels({
-    listModels: async () => [{ id: 'only-one', label: 'One', efforts: ['medium'], custom: 'global', hasEnv: false }],
-    pluginModels: () => [], secretStatus: () => [],
-  });
+test('askCatalog: the Claude default is the Chat job pick (Worca\'s Everyday default Sonnet 5.5), validated against the catalog', async () => {
+  const cat = await catalogOf([...FAKE, SONNET55]).askCatalog();
+  assert.deepEqual(cat.default, { model: 'claude-sonnet-5-5', effort: 'high' });
+
+  // Worca's default not in the catalog: the first entry stands in, effort clamped to what that entry offers.
+  const gone = catalogOf([{ id: 'only-one', label: 'One', efforts: ['medium'], custom: 'global', hasEnv: false }]);
   assert.deepEqual((await gone.askCatalog()).default, { model: 'only-one', effort: 'medium' });
+  // A stored Everyday role the catalog lacks: no default, never another model.
+  await withHome({ modelRoles: { claude: { everyday: { model: 'claude-opus-5-5' } } } }, async () => {
+    assert.equal((await catalogOf([{ id: 'only-one', label: 'One', efforts: ['medium'], custom: 'global', hasEnv: false }]).askCatalog()).defaults.claude, null);
+  });
 
   // Empty catalog -> no default at all (the client keeps its own cold-start pick).
   const empty = createAskModels({ listModels: async () => [], pluginModels: () => [], secretStatus: () => [] });
   const cat3 = await empty.askCatalog();
   assert.deepEqual(cat3.models, []);
   assert.equal(cat3.default, null);
+});
+
+test('the Claude default is the Everyday role, else Worca\'s default Sonnet 5.5', async () => {
+  await withHome({ modelRoles: { claude: { everyday: { model: 'claude-opus-5-5', effort: 'max' } } } }, async () => {
+    assert.deepEqual((await catalogOf([...FAKE, SONNET55]).askCatalog()).default, { model: 'claude-opus-5-5', effort: 'max' });
+  });
+  await withHome({}, async () => {
+    assert.deepEqual((await catalogOf([...FAKE, SONNET55]).askCatalog()).default, { model: 'claude-sonnet-5-5', effort: 'high' });
+  });
+});
+
+test('signed out + empty role: defaults.claude null, refusals.claude names the Everyday role, askEngine stays claude', async () => {
+  await withHome({}, async () => {
+    let warmed = 0;
+    // A ready Codex row: an engine flip would have somewhere to go.
+    const CODEX = { id: 'gpt-5.5', label: 'GPT-5.5', efforts: ['low', 'medium', 'high'], custom: false, hasEnv: false, engine: 'codex', harnesses: ['codex'] };
+    const cat = await catalogOf([...FAKE, SONNET55, CODEX], { codexAvailable: () => true, notInstalled: () => null,
+      warmAuth: async () => { warmed += 1; _setRoleAuthForTests('signed-out'); return 'signed-out'; } }).askCatalog();
+    assert.ok(cat.defaults.codex, 'Codex has a default');
+    assert.equal(warmed, 1, 'the sign-in is read before the pick');
+    assert.equal(cat.defaults.claude, null);
+    assert.equal(cat.default, null);
+    assert.equal(cat.askEngine, 'claude');
+    assert.equal(cat.refusals.claude.code, 'model-role-unset');
+    assert.equal(cat.refusals.claude.role, 'everyday');
+    assert.match(cat.refusals.claude.message, /Set the Everyday tasks role in Models › Jobs/);
+  });
+});
+
+test('a gemini chat with no role keeps the first gemini model', async () => {
+  const rows = [...FAKE, SONNET55, { id: 'gemini-x', label: 'Gemini X', efforts: ['low', 'medium'], custom: false, hasEnv: false, engine: 'gemini', harnesses: ['gemini'] },
+    { id: 'gemini-y', label: 'Gemini Y', efforts: ['low', 'medium'], custom: false, hasEnv: false, engine: 'gemini', harnesses: ['gemini'] }];
+  await withHome({}, async () => {
+    const cat = await catalogOf(rows, { geminiAvailable: () => true, notInstalled: () => null }).askCatalog();
+    assert.equal(cat.defaults.gemini.model, 'gemini-x');
+    assert.equal(cat.refusals, undefined);
+  });
 });
 
 test('validateModelEffort: widens to plugin models; effort must belong to the entry', async () => {
@@ -133,7 +185,7 @@ test('bound defaults use the real catalog: every predefined id is present, no pr
     assert.equal(typeof e.hasEnv, 'boolean');
   }
   assert.ok(!cat.models.some((m) => m.custom === 'project'), 'project entries never reach the project-less chat');
-  assert.deepEqual(cat.default, { model: ASK_LIMITS.defaultModel, effort: ASK_LIMITS.defaultEffort });
+  assert.deepEqual(cat.default, { model: 'claude-sonnet-5-5', effort: ASK_LIMITS.defaultEffort }, 'Worca\'s Everyday default');
   assert.equal((await validateModelEffort('claude-opus-5-5', 'high')).ok, true, 'the D8 initial choice validates');
 });
 
@@ -261,9 +313,9 @@ const signInOf = async (deps, id) => (await createAskModels({ pluginModels: () =
 
 test('signInMessage names the Providers row: OpenRouter for a model on openrouter.ai, else the bridged provider\'s row', async () => {
   const listModels = () => [needsKey('or-m'), needsKey('cp-m', { bridged: 'copilot', signInReason: 'not_signed_in' })];
-  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => true }, 'or-m'), 'No API key for OpenRouter — Models › Providers › OpenRouter.');
-  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => false }, 'or-m'), 'No API key for OpenAI-compatible — Models › Providers › OpenAI-compatible.');
-  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => false }, 'cp-m'), 'Not signed in to GitHub Copilot — Models › Providers › GitHub Copilot.');
+  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => true }, 'or-m'), 'No API key for OpenRouter: Models › Providers › OpenRouter.');
+  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => false }, 'or-m'), 'No API key for OpenAI-compatible: Models › Providers › OpenAI-compatible.');
+  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => false }, 'cp-m'), 'Not signed in to GitHub Copilot: Models › Providers › GitHub Copilot.');
 });
 
 test('signInMessage: the default reader finds an OpenRouter model by its catalogue entry\'s openrouter.ai base URL', async () => {
@@ -276,10 +328,34 @@ test('signInMessage: the default reader finds an OpenRouter model by its catalog
       { id: 'oa-m', label: 'OA', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-5', baseUrl: 'https://api.openai.com/v1' } },
     ] }));
     const listModels = () => [needsKey('or-m'), needsKey('oa-m')];
-    assert.equal(await signInOf({ listModels }, 'or-m'), 'No API key for OpenRouter — Models › Providers › OpenRouter.');
-    assert.equal(await signInOf({ listModels }, 'oa-m'), 'No API key for OpenAI-compatible — Models › Providers › OpenAI-compatible.');
+    assert.equal(await signInOf({ listModels }, 'or-m'), 'No API key for OpenRouter: Models › Providers › OpenRouter.');
+    assert.equal(await signInOf({ listModels }, 'oa-m'), 'No API key for OpenAI-compatible: Models › Providers › OpenAI-compatible.');
   } finally {
     if (prevAllow === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevAllow;
     await rm(join(sandboxHome, '.worca-cc', 'settings.json'), { force: true });
   }
+});
+
+// A model its engine's chat descriptor rules out (OpenCode Zen's free models) is not a row a chat can take, but the
+// picker shows it greyed out with the reason (`unavailable`), so the model the Models page lists is not just missing.
+const ZEN_ROW = { id: 'opencode/deepseek-v4.1-flash-free', label: 'deepseek-v4.1-flash-free (OpenCode)', efforts: [], custom: 'global', hasEnv: false, engine: 'opencode' };
+const zenCatalog = (rows, deps = {}) => createAskModels({
+  listModels: async () => [...FAKE, ...rows], pluginModels: () => PLUGIN_MODELS, secretStatus: (name) => SECRET_STATUS[name] || [],
+  askPrefs: () => ({ engine: 'claude', slots: {} }), opencodeAvailable: () => true, notInstalled: () => null, ...deps,
+});
+
+test('askCatalog: an OpenCode Zen model is unavailable with the reason, never a row; a chat cannot take it', async () => {
+  const m = zenCatalog([ZEN_ROW]);
+  const cat = await m.askCatalog();
+  assert.equal(cat.models.some((x) => x.id === ZEN_ROW.id), false, 'not a row a chat can take');
+  assert.equal(cat.defaults.opencode, null, 'never a default');
+  assert.deepEqual(cat.unavailable, [{ id: ZEN_ROW.id, label: ZEN_ROW.label, engine: 'opencode',
+    reason: "OpenCode Zen's free models refuse a request without the shell, and a chat has none", short: "Needs a shell tool, which a chat doesn't have" }]);
+  assert.deepEqual(await m.validateModelEffort(ZEN_ROW.id, 'medium', { engine: 'opencode' }), { ok: false, error: `unknown model "${ZEN_ROW.id}"` });
+});
+
+test('askCatalog: no unavailable field without such a model, nor when its engine cannot run a chat at all', async () => {
+  assert.equal('unavailable' in await zenCatalog([]).askCatalog(), false, "today's payload");
+  assert.equal('unavailable' in await zenCatalog([ZEN_ROW], { opencodeAvailable: () => false }).askCatalog(), false);
+  assert.equal('unavailable' in await zenCatalog([{ ...ZEN_ROW, hidden: true }]).askCatalog(), false, 'a hidden row stays hidden');
 });
