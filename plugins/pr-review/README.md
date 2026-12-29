@@ -58,8 +58,8 @@ What it reads, runs and writes:
 3. Write them: `worca plugin files pr-review --write`. You should see the same seven rows as written. Nothing is committed. A
    starter file you already edited is never touched.
 4. Commit the files to the default branch. The workflow files must be on the default branch, and the reply signal file
-   (`pr-review-reply-signal.yml`) on every base branch you want answers on. A pull request that is already open gets
-   replies only after its next push, or after you close and reopen it.
+   (`pr-review-reply-signal.yml`) on every base branch you want answers on, and where an approval sets the state label
+   at once. A pull request that is already open gets both only after its next push, or after you close and reopen it.
 5. Set the settings in the repository settings under Secrets and variables, Actions. The required ones are
    `PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and `PR_REVIEW_ANTHROPIC_API_KEY`. The section Settings below says where each value
    comes from. You should see the three names in the lists of variables and secrets. The place we recommend for the two keys is
@@ -258,7 +258,9 @@ you like. Delete the starter `gate.json` to follow the plugin's own defaults aga
   other workflow until a person with write access clicks "Approve and run".
 - To make the check required, add `PR review` to the branch protection. See
   [Making the check required](https://github.com/worca-org/worca/blob/dev/docs/pr-review.md#making-the-check-required).
-- The state labels (`labels.json`) say whose move it is. The plugin never creates a label: create each one first.
+- The state labels (`labels.json`) say whose move it is. The plugin never creates a label: create each one first. After an
+  approval or when CI ends, the label is worked out again from the stored review, without a model. If your CI workflow is not named
+  `CI`, put its name in `workflow_run: workflows:` of `pr-review-labels.yml`.
 
 ## Models
 
