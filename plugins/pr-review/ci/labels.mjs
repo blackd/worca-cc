@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { githubClient, GithubError } from './threads.mjs';
 import { commentApprovers } from './approvals.mjs';
 import { commandOf } from './commands.mjs';
+import { forksOn, isFork } from './forks.mjs';
 import { permissionOf } from './fix-decide.mjs';
 import { DEFAULT_CRITERIA_DIR, labelsPathOf, MAX_LABELS_BYTES, parseLabelsText } from './labels-config.mjs';
 import { matchesAny } from '../gate/glob.mjs';
@@ -277,7 +278,7 @@ export function toolsOf({ fetch, env }) {
   const token = env.GH_TOKEN;
   const api = githubClient({ fetch, apiUrl: base, token });
   const roleOf = async (login) => (await permissionOf({ fetch, base, token, repo, login })).role;
-  return { repo, api, roleOf, label: env.PR_REVIEW_LABEL || 'worca-review' };
+  return { repo, api, roleOf, forks: forksOn(env), label: env.PR_REVIEW_LABEL || 'worca-review' };
 }
 
 function summaryWriter(env, say) {
@@ -301,7 +302,7 @@ async function existsMap({ api, repo, names }) {
 const sameLabels = (a, b) => a.length === b.length && a.every((n) => has(b, n));
 
 async function eventMode({ env, fetch, say }) {
-  const { repo, api, roleOf, label } = toolsOf({ fetch, env });
+  const { repo, api, roleOf, forks, label } = toolsOf({ fetch, env });
   let event;
   try { event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')); } catch { say('::error::PR review labels: the event could not be read'); return 1; }
   const pr = event?.pull_request;
@@ -309,7 +310,7 @@ async function eventMode({ env, fetch, say }) {
   if (!pr || !ACTIONS.includes(action)) return say('PR review labels: nothing to do (other action)'), 0;
   if (action === 'labeled' && lower(event.label?.name) !== lower(label)) return say('PR review labels: nothing to do (other label)'), 0;
   if (action === 'edited' && !event.changes?.base) return say('PR review labels: nothing to do (the base branch is the same)'), 0;
-  if (pr.head?.repo?.full_name !== repo || pr.draft) return say('PR review labels: nothing to do (a fork or a draft)'), 0;
+  if ((isFork(pr, repo) && !forks) || pr.draft) return say('PR review labels: nothing to do (a fork or a draft)'), 0;
   const oldBase = action === 'edited' ? String(event.changes.base.ref?.from ?? '') : '';
   const old = BASE_REF.test(oldBase) ? await readConfig(api, repo, oldBase, DEFAULT_CRITERIA_DIR) : { kind: 'none' };
   const oldReady = old.kind === 'ok' ? stateNames(old.config).ready : new Set();
@@ -388,6 +389,20 @@ async function eventMode({ env, fetch, say }) {
   }
 }
 
+export async function takeOffReady({ tools, env, now, say, pr, text }) {
+  const { repo, api } = tools;
+  const loaded = await readConfig(api, repo, String(pr.base?.ref ?? ''), DEFAULT_CRITERIA_DIR);
+  if (loaded.kind !== 'ok') return;
+  const { ready } = stateNames(loaded.config);
+  const latest = await api.pullRequest({ repo, number: pr.number });
+  const off = (latest.labels ?? []).map((l) => l.name).filter((n) => ready.has(lower(n)));
+  if (!off.length) return;
+  await writeLabels({ api, repo, number: pr.number, change: { add: null, remove: off }, dropped: [] });
+  const check = checkText({ state: 'waiting', head: latest.head.sha, nowIso: new Date(now()).toISOString(), missing: [{ text }], skipped: [] });
+  await api.createCheckRun({ repo, head: latest.head.sha, name: CHECK_NAME, conclusion: check.conclusion, title: check.title, summary: check.summary });
+  summaryWriter(env, say)(`PR review labels: took off ${off.map((n) => one(n)).join(', ')}: ${text}`);
+}
+
 export const canApprove = async ({ approval, roleOf, login }) => has(approval.logins, login) || (Array.isArray(approval.roles) && has(approval.roles, await roleOf(login)));
 
 export async function approvalPathsOf({ api, repo, approval, ref, dir }) {
@@ -420,7 +435,7 @@ async function reviewFacts({ api, repo, roleOf, config, pr, reviews, result, own
   const otherChangesRequested = latest.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.user.login);
   const approval = config.ready?.approval;
   const commented = () => commentApprovers({
-    api, repo, number: pr.number, head, author: pr.user?.login, own, reviews: reviews.items, ref: pr.base.ref, mayApprove: (login) => canApprove({ approval, roleOf, login }), claim,
+    api, repo, pr, head, own, reviews: reviews.items, mayApprove: (login) => canApprove({ approval, roleOf, login }), claim,
   });
   const { matching, approvers } = await approvalStateOf({ roleOf, approval, files, paths: sensitive, reviews: reviews.items, head, commented });
   return { volatile, base: { score: result.score, checked: result.checked, otherChangesRequested, files, approvers, reviewsOver: reviews.over, sensitive: matching } };
@@ -453,14 +468,14 @@ async function reviewMode({ argv, env, fetch, now, sleep, say }) {
 }
 
 export async function setState({ tools, env, now, sleep, say, number, head, baseRef, author, own, waits, resultOf, isOld = async () => false, claim = null, dry = false }) {
-  const { repo, api, roleOf, label } = tools;
+  const { repo, api, roleOf, forks, label } = tools;
   const write = summaryWriter(env, say);
   const loaded = await readConfig(api, repo, baseRef, DEFAULT_CRITERIA_DIR);
   if (loaded.kind === 'none') return say(`PR review labels: no ${labelsPathOf(DEFAULT_CRITERIA_DIR)}, nothing labelled`), 0;
   if (loaded.kind === 'bad') { write(`::error::PR review labels: ${loaded.error}`); return 1; }
   const { config } = loaded;
   const pr = await api.pullRequest({ repo, number });
-  if (pr.head?.repo?.full_name !== repo || pr.draft || pr.state !== 'open') return say('PR review labels: nothing to do (a fork, a draft or not open)'), 0;
+  if ((isFork(pr, repo) && !forks) || pr.draft || pr.state !== 'open') return say('PR review labels: nothing to do (a fork, a draft or not open)'), 0;
   if (pr.head.sha !== head) return say('PR review labels: new commits arrived after the review, nothing changed'), 0;
   const isMoved = (p) => p.head?.sha !== head || p.base?.ref !== baseRef;
   if (isMoved(pr)) return say('PR review labels: the base branch changed after the review, nothing changed'), 0;

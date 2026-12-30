@@ -3,6 +3,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { commentApprovers, MARKER, ownReviews } from './approvals.mjs';
+import { isFork } from './forks.mjs';
 import { githubClient } from './threads.mjs';
 import { approvalPathsOf, approvalStateOf, canApprove, latestReviews, missingConditions, readConfig, readResultFiles, toolsOf } from './labels.mjs';
 import { DEFAULT_CRITERIA_DIR } from './labels-config.mjs';
@@ -102,12 +103,12 @@ const failedIn = (checks) => checks.filter((r) => FAILED.includes(r.conclusion))
 
 const NO_APPROVAL = { missing: false, unknown: false, alone: false, why: '', files: [], here: [], able: [], ended: false };
 
-async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last, config, own, result, checks, author }) {
+async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last, config, own, result, checks, pr }) {
   const { approval } = ready;
   if (!approval) return NO_APPROVAL;
   const paths = await approvalPathsOf({ api, repo, approval, ref: baseRef, dir: DEFAULT_CRITERIA_DIR });
   const files = await api.pullFiles({ repo, number });
-  const byComment = (sha, wasHead) => commentApprovers({ api, repo, number, head: sha, author, own, reviews, ref: baseRef, mayApprove: (login) => canApprove({ approval, roleOf, login }), wasHead });
+  const byComment = (sha, wasHead) => commentApprovers({ api, repo, pr, head: sha, own, reviews, mayApprove: (login) => canApprove({ approval, roleOf, login }), wasHead });
   const s = await approvalStateOf({ roleOf, approval, files, paths, reviews, head, commented: () => byComment(head, false) });
   const missing = s.matching.length > 0 && s.approvers.length === 0;
   if (!missing && files.over && !s.matching.length) return { ...NO_APPROVAL, unknown: true };
@@ -130,12 +131,12 @@ async function approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, 
 }
 
 async function reviewMode({ values, env, fetch, warn, say, keep }) {
-  const { repo, api, roleOf } = toolsOf({ fetch, env });
+  const { repo, api, roleOf, forks } = toolsOf({ fetch, env });
   const { number, head, 'base-ref': baseRef } = values;
   const result = readResultFiles(values.result);
   if (result.bad) return say(`PR review: nobody is tagged: ${result.bad}`);
   const pr = await api.pullRequest({ repo, number });
-  if (pr.head?.sha !== head || pr.state !== 'open' || pr.head?.repo?.full_name !== repo) return say('PR review: nobody is tagged: the pull request moved on, is closed or comes from a fork');
+  if (pr.head?.sha !== head || pr.state !== 'open' || (isFork(pr, repo) && !forks)) return say('PR review: nobody is tagged: the pull request moved on, is closed or comes from a fork');
   const read = (what, promise) => promise.catch((e) => {
     warn(`${what} could not be read (${one(e?.message ?? e)})`);
     return null;
@@ -155,7 +156,7 @@ async function reviewMode({ values, env, fetch, warn, say, keep }) {
   const failedChecks = failedHere.filter((n) => !failedThere.includes(n));
   const conflict = pr.mergeable === false || state === 'conflict';
   const facts = labels && (reviews || !ready.approval)
-    ? await read('the approval state', approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last: own.at(-1), config, own: env.PR_REVIEW_LOGIN, result, checks, author: pr.user?.login })) : null;
+    ? await read('the approval state', approvalFacts({ api, repo, roleOf, ready, number, baseRef, head, reviews, last: own.at(-1), config, own: env.PR_REVIEW_LOGIN, result, checks, pr })) : null;
   const approval = facts ?? { ...NO_APPROVAL, unknown: true };
   const plan = planOf({
     config, author: pr.user?.login ?? '', bot: isBotUser(pr.user), state,
