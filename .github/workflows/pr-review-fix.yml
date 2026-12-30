@@ -1,4 +1,4 @@
-# Fixes the merge conflicts of a same-repository pull request when a person with write access comments `/worca fix conflicts`.
+# Fixes the merge conflicts of a same-repository pull request when a person with write access comments `worca conflict` (or `/worca fix conflicts`).
 #
 # "Can a conflict fix start?" reads the comment, the pull request and the limits, and holds only a read token. Resolve starts Worca on a merge
 # that is already begun and only edits files, then builds the merge commit in code and uploads it as a bundle. It holds the
@@ -24,7 +24,8 @@ jobs:
     name: Can a conflict fix start?
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' }}
+    # Why: a run that ends well wakes PR review and can replace a waiting recheck, so a sentence must not start this job.
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '/worca fix conflicts') || contains(fromJSON('["worca conflict", "worca conflict ", "worca conflict  ", "worca conflict\n", "worca conflict\r\n", "/worca conflict", "/worca conflict ", "/worca conflict  ", "/worca conflict\n", "/worca conflict\r\n", " worca conflict", " worca conflict ", " worca conflict  ", " worca conflict\n", " worca conflict\r\n", " /worca conflict", " /worca conflict ", " /worca conflict  ", " /worca conflict\n", " /worca conflict\r\n"]'), github.event.comment.body)) && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' }}
     permissions:
       actions: read
       contents: read
@@ -130,7 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: [decide]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.attempt == github.run_attempt }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.decide.outputs.go == 'true' && needs.decide.outputs.attempt == github.run_attempt }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -328,7 +329,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [decide, resolve]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.resolve.outputs.status == 'yes' && needs.resolve.outputs.bundle-id != '' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.resolve.outputs.status == 'yes' && needs.resolve.outputs.bundle-id != '' }}
     permissions:
       contents: read
     outputs:
@@ -414,7 +415,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [decide, resolve, test]
-    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.test.outputs.result == 'passed' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_FIX_CONFLICTS == 'true' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && needs.test.outputs.result == 'passed' }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -622,7 +623,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [decide, resolve, test, push]
-    if: ${{ always() && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/worca fix conflicts') && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (needs.decide.outputs.go == 'true' || (vars.PR_REVIEW_FIX_CONFLICTS == 'true' && (needs.decide.outputs.asker == 'person' || needs.decide.result != 'success'))) && needs.push.outputs.answered != 'true' }}
+    if: ${{ always() && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request && needs.decide.result != 'skipped' && vars.PR_REVIEW_IMAGE != '' && vars.PR_REVIEW_PLUGIN_REF != '' && (needs.decide.outputs.go == 'true' || (vars.PR_REVIEW_FIX_CONFLICTS == 'true' && (needs.decide.outputs.asker == 'person' || needs.decide.result != 'success'))) && needs.push.outputs.answered != 'true' }}
     environment:
       name: ${{ vars.PR_REVIEW_ENVIRONMENT }}
       deployment: false
@@ -656,7 +657,7 @@ jobs:
           REPO: ${{ github.repository }}
           LOGIN: ${{ github.event.comment.user.login }}
         run: |
-          printf '%s' "$LOGIN" | grep -Eq '^[A-Za-z0-9-]{1,39}$' || exit 0
+          printf '%s' "$LOGIN" | grep -Eq '^[A-Za-z0-9_-]{1,39}$' || exit 0
           permission="$(gh api "repos/$REPO/collaborators/$LOGIN/permission" --jq '.permission' 2>/dev/null || true)"
           case "$permission" in
             admin|write) echo "writer=true" >> "$GITHUB_OUTPUT" ;;
