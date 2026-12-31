@@ -53,6 +53,7 @@ const MAX_SUMMARY = 20000;
 const DISMISS_LINE = 'To merge before a new review, a maintainer dismisses this review: ⋯ on the review › Dismiss review.';
 
 const CLOSING_MARK = '<!-- worca:closing -->';
+const PICTURE_RE = /<!-- worca:picture:([1-9]\d?) -->/g;
 const SCREENSHOTS_RE = /(\n\n| )?<!-- worca:screenshots -->/;
 const FIX_TEXT = ` Someone with write access can also comment \`${COMMAND_TEXT}\`, and I'll try to fix it.`;
 const MAX_NEXT = 300;
@@ -65,8 +66,13 @@ export function runUrlOf(env) {
     ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null;
 }
 
-export function placeText(summary, { tail = '', next = '', runUrl = null, fixes = false } = {}) {
-  const lines = String(summary).replace(FIX_MARK, fixes ? FIX_TEXT : '').replace(SCREENSHOTS_RE, (_, gap = '') => (runUrl ? `${gap}[Download the screenshots](${runUrl}) (at the bottom of the page, under Artifacts)` : '')).split('\n');
+export function picturesUrlOf(env) {
+  const run = runUrlOf(env);
+  return run && RUN_RE.test(env.PR_REVIEW_PICTURES ?? '') ? `${run}/artifacts/${env.PR_REVIEW_PICTURES}` : null;
+}
+
+export function placeText(summary, { tail = '', next = '', runUrl = null, picturesUrl = null, fixes = false } = {}) {
+  const lines = String(summary).replace(FIX_MARK, fixes ? FIX_TEXT : '').replace(PICTURE_RE, (_, n) => (picturesUrl ? ` [Screenshot](${picturesUrl}#p${n})` : '')).replace(SCREENSHOTS_RE, (_, gap = '') => (picturesUrl ? `${gap}[See the screenshots](${picturesUrl})` : runUrl ? `${gap}[Download the screenshots](${runUrl}) (at the bottom of the page, under Artifacts)` : '')).split('\n');
   const at = lines.findIndex((l) => l === CLOSING_MARK || l.endsWith(` ${CLOSING_MARK}`));
   if (at < 0) return lines.join('\n');
   const rest = lines[at].replace(CLOSING_MARK, '').trim();
@@ -112,7 +118,7 @@ export function withWho(summary, who, max = MAX_SUMMARY) {
   return who.asked ? `<!-- worca:asked ${who.asked.join(' ') || 'none'} -->\n${text}` : text;
 }
 
-function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes, who }) {
+function postedCopyOf(dir, { commentOnly, note, next, runUrl, picturesUrl, fixes, who }) {
   try {
     const file = join(dir, 'verdict.json');
     if (statSync(file).size > MAX_VERDICT_BYTES) return null;
@@ -125,7 +131,7 @@ function postedCopyOf(dir, { commentOnly, note, next, runUrl, fixes, who }) {
     const tail = note === undefined ? '' : [note && obj.verdict === 'request_changes' && !commentOnly ? DISMISS_LINE : '', note].filter(Boolean).join('\n');
     if (own) {
       const summary = withWho(String(obj.summary ?? ''), who);
-      const placed = placeText(summary, { tail, next, runUrl, fixes }).slice(0, MAX_SUMMARY);
+      const placed = placeText(summary, { tail, next, runUrl, picturesUrl, fixes }).slice(0, MAX_SUMMARY);
       out.summary = tail && !summary.includes(CLOSING_MARK)
         ? `${placed.slice(0, Math.max(0, MAX_SUMMARY - tail.length - 2))}\n\n${tail}` : placed;
     } else if (tail) {
@@ -215,7 +221,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   if (!fork) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
-      const posted = postedCopyOf(result, { commentOnly, note, next: next ?? '', runUrl: runUrlOf(process.env), fixes: process.env.PR_REVIEW_FIX_CONFLICTS === 'true', who }) || join(result, 'verdict.json');
+      const posted = postedCopyOf(result, { commentOnly, note, next: next ?? '', runUrl: runUrlOf(process.env), picturesUrl: picturesUrlOf(process.env), fixes: process.env.PR_REVIEW_FIX_CONFLICTS === 'true', who }) || join(result, 'verdict.json');
       const key = arg(argv, '--key');
       const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json',
         ...(key ? ['--key', key] : []), ...(login ? ['--as', login] : [])], { encoding: 'utf8' });

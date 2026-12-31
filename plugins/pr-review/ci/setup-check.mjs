@@ -19,7 +19,6 @@ const MORE_KEYS = Object.freeze([2, 3, 4, 5].map((n) => `PR_REVIEW_ANTHROPIC_API
 
 export const SETTINGS = Object.freeze([
   v('PR_REVIEW_IMAGE', true, null, 'The Worca image, pinned by digest.', 'ghcr.io/worca-org/worca:VERSION, then its digest'),
-  v('PR_REVIEW_PLUGIN_REF', true, null, 'The commit of the plugin, a full SHA.', '40 hex characters'),
   v('PR_REVIEW_PLUGIN_REPO', false, 'worca-org/worca', 'The repository that holds the plugin, as owner/name.', 'worca-org/worca'),
   v('PR_REVIEW_WORKFLOW', false, 'wfp_pr-review_default', 'The workflow a review runs.', 'wfp_pr-review_default'),
   v('PR_REVIEW_LABEL', false, 'worca-review', 'The trigger label.', 'worca-review'),
@@ -57,7 +56,7 @@ const KEY_NOT_IN_ENV = (n) => `${n} is not in the environment, so a workflow on 
 const KEY_ALSO_REPO = (n) => `${n} is still in the repository's own secrets too, where a workflow on any branch can read it. Delete it there.`;
 const VAR_NOT_IN_ENV = (n) => `${n} is not an environment variable, so the jobs that hold the keys take the repository's value, which anyone with write access can change.`;
 const ENV_KEYS = ['PR_REVIEW_ANTHROPIC_API_KEY', ...MORE_KEYS, 'PR_REVIEW_APP_PRIVATE_KEY'];
-const ENV_VARIABLES = ['PR_REVIEW_IMAGE', 'PR_REVIEW_PLUGIN_REF', 'PR_REVIEW_PLUGIN_REPO'];
+const ENV_VARIABLES = ['PR_REVIEW_IMAGE', 'PR_REVIEW_PLUGIN_REPO'];
 const FORKS_VALUE = 'PR_REVIEW_FORKS is neither true nor false, so pull requests from forks are not reviewed. Set it to true or false, or delete it for the default, true.';
 const FORKS_UNREAD = 'The value of PR_REVIEW_FORKS could not be read. Any value but true turns the reviews of forks off.';
 const VERDICTS = Object.freeze({

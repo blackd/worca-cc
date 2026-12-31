@@ -41,8 +41,8 @@ export function oneLine(text, max) {
 export const labelSeverity = (label) => LABEL_SEVERITY[label] ?? null;
 
 export const lower = (s) => (s.length > 1 && /[A-Z]/.test(s[0]) && !/[A-Z]/.test(s[1]) ? `${s[0].toLowerCase()}${s.slice(1)}` : s);
-const upper = (s) => (s ? `${s[0].toUpperCase()}${s.slice(1)}` : s);
-const sentence = (s) => (s && !/[.?!]$/.test(s) ? `${s}.` : s);
+export const upper = (s) => (s ? `${s[0].toUpperCase()}${s.slice(1)}` : s);
+export const sentence = (s) => (s && !/[.?!]$/.test(s) ? `${s}.` : s);
 const AREA_PREFIX = ' · ';
 
 export function plainTitle(issue) {
@@ -113,21 +113,27 @@ const andList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} an
 const CHECKS_CHANGED = 'This pull request changes the browser checks themselves. The checks that ran are the ones on the base branch.';
 const COMMAND_CHANGED = "This pull request changes the browser checks themselves. The project's own check command runs from the pull request, so it may have run the changed version.";
 
-export const isUntried = (evidence) => (evidence?.untried?.count ?? 0) > 0 && Number.isInteger(evidence?.total) && evidence.total > 0;
+export const isUntried = (evidence) => (evidence?.tryout ? evidence.tryout.status === 'stopped'
+  : (evidence?.untried?.count ?? 0) > 0 && Number.isInteger(evidence?.total) && evidence.total > 0);
 
-function untriedLine(evidence) {
-  const { count, paths } = evidence.untried;
-  const shown = (Array.isArray(paths) ? paths : []).slice(0, SHOWN_NAMES).map(quote);
-  const more = count - shown.length;
-  return `**The changed part was not tried in the browser:** no check covers ${andList(more > 0 ? [...shown, `${more} more`] : shown)}.`;
-}
+const untriedLine = (evidence) => `**The change itself was not tried in the browser**${evidence.tryout ? `: ${sentence(oneLine(evidence.tryout.why, 240))}` : '.'}`;
 
 export const allPassed = (evidence) => evidence?.status === 'passed' && Number.isInteger(evidence.total) && evidence.total > 0
   && evidence.counts?.pass === evidence.total && evidence.checksChanged !== true && !isUntried(evidence);
 
+export function quickLook(evidence) {
+  const { tryout: _, untried: __, screenshots: ___, ...pages } = evidence;
+  const counts = pages.counts ?? {};
+  const say = pages.status === 'error' || pages.checksChanged === true || pages.warned?.length > 0 || pages.covered?.length > 0 || ['fail', 'notRun', 'notCompared'].some((k) => counts[k] > 0);
+  return say ? browserLine({ ...pages, worked: [], before: [] }).replace(/^\*\*(?:Tried in the browser:|Not tried in the browser\.)\*\*/, '**Quick look at the main pages:**') : '';
+}
+
 export function browserLine(evidence) {
   if (!evidence) return '';
-  const { status } = evidence;
+  const { status, tryout } = evidence;
+  if (tryout?.status === 'not-needed') {
+    return [`**In the browser:** nothing to try. ${sentence(upper(oneLine(tryout.why, 240)))}`, quickLook(evidence), evidence.screenshots ? SCREENSHOTS_MARK : ''].filter(Boolean).join('\n\n');
+  }
   if (status === 'fork') return '**Not tried in the browser.**';
   const counts = evidence.counts ?? {};
   if ((status === 'passed' || status === 'failed') && Number.isInteger(evidence.total) && evidence.total > 0) {
@@ -160,6 +166,7 @@ export function browserLine(evidence) {
 }
 
 export function cleanSentence(lenses, evidence) {
+  if (evidence?.tryout?.status === 'done') return 'Nothing to change before merge.';
   const words = lenses.map((l) => l.toLowerCase());
   const list = andList(words);
   const browser = allPassed(evidence) ? `, and all ${evidence.total} browser checks passed` : '';
