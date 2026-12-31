@@ -11,6 +11,7 @@ import { validateTemplate, renderComment, renderAreas, countPhrase, pointsRoom, 
 import { validateVoice, allPassed, browserLine, isUntried, quote, lightOf, signatureLine, lineComment, leftOutLine, oneLine, POINTS_MARK, PUSH } from '../assemble/voice.mjs';
 import { stateOf } from '../assemble/state.mjs';
 import { isSerious, partsNotRead, raisedIn, reviewsIn, setAsideOf, setAsideLine } from '../assemble/set-aside.mjs';
+import { notAboutTests, withoutTests } from '../assemble/tests-off.mjs';
 import { readJudged, decidePoints, splitNew, keepRaised, capNew, pointOfIssue, recheckHeading, recheckLines } from '../assemble/recheck.mjs';
 
 const MAX_BYTES = 256 * 1024;
@@ -169,7 +170,9 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     scan.diffCut = { cut: [], binary: [], ...scan.diffCut, count: (scan.diffCut?.count ?? 0) + notRead.length, left: [...(scan.diffCut?.left ?? []), ...notRead].slice(0, 200) };
     scan.unread = unreadFrom([...(scan.unread?.paths ?? []), ...notRead], scan.unread?.more ?? 0);
   }
-  const merged = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
+  const noTests = scan.reviewsTests === false && !held.length;
+  const judged = noTests ? withoutTests(challenge.issues, scan.gateSpots) : { kept: challenge.issues, dropped: [] };
+  const merged = mergeIssues({ ...challenge, issues: judged.kept, dropped: [...(Array.isArray(challenge.dropped) ? challenge.dropped : []), ...judged.dropped] }, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
   const dropped = merged.dropped;
   let issues = merged.issues;
   let decided = [];
@@ -189,7 +192,9 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   }
   const all = merged.issues;
   if (!held.length) {
-    setAside.push(...setAsideOf(raisedIn(reviews), { kept: all, dropped: merged.dropped, openEarlier: decided.some((p) => p.status === 'open' || p.status === 'partly') }));
+    const raised = raisedIn(reviews);
+    const aside = setAsideOf(noTests ? withoutTests(raised, scan.gateSpots).kept : raised, { kept: all, dropped: merged.dropped, openEarlier: decided.some((p) => p.status === 'open' || p.status === 'partly') });
+    setAside.push(...(noTests ? notAboutTests(aside, merged.dropped) : aside));
   }
   if (held.length && earlier) {
     const capped = capNew(splitNew(all, earlier).fresh, earlier.length);
