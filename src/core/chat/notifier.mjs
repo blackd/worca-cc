@@ -1,31 +1,11 @@
-// src/core/chat/notifier.mjs
-// Outbound run-event notifications (chat-connectivity-design.md §4.5).
-// attach(orch, {runId, entry}) subscribes to the orchestrator's question/done/
-// error events — riding the exception-isolated _emit, so nothing here can
-// break a run — renders them to NormalizedMessages, and fans out to every
-// enabled+connected outbound channel's notifyChatIds through a per-channel
-// host-side rate limiter. Workers surface platform 429s; the limiter ladder
-// retries them.
-//
-// Core module (no Express, no orchestrator import): ui/server.mjs wires it
-// today; a CLI runner can attach the same notifier later.
-
 import { readPluginConfig } from '../plugin-config.mjs';
 import { parseIdList } from './allowlist.mjs';
 import { createRateLimiter } from './rate-limiter.mjs';
 import { renderAway, renderDone, renderError, renderQuestion, renderSchedule, renderPrWatch } from './renderers.mjs';
 import { pauseConsequences } from '../failure-policy.mjs';
 
-/**
- * @param {{channelHost: object, getPrefs: () => {notify:object, channels:object},
- *          chatContext: {isMuted(k):boolean, incrementMuted(k):void},
- *          logger?: (level:string, msg:string) => void,
- *          ratePerMin?: number,
- *          whereToAnswer?: (runId: string) => ({hasChat: boolean} | null)}} deps
- * `whereToAnswer` (slice 18) says whether a chat follows the run's feature; the default, unknown, keeps today's words.
- */
-export function createNotifier({ channelHost, getPrefs, chatContext, logger = () => {}, ratePerMin = 20, whereToAnswer = () => null }) {
-  const limiters = new Map(); // "plugin/channelId" -> rate limiter
+export function createNotifier({ channelHost, getPrefs, chatContext, logger = () => {}, ratePerMin = 20, skipNotice = () => false }) {
+  const limiters = new Map();
 
   const limiterFor = (key) => {
     let l = limiters.get(key);
@@ -33,7 +13,7 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
     return l;
   };
 
-  async function deliver(message) {
+  async function deliver(message, skip = null) {
     let prefs;
     try { prefs = getPrefs(); } catch { prefs = { notify: {}, channels: {} }; }
     for (const entry of channelHost.list()) {
@@ -42,15 +22,19 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
       if (prefs.channels?.[key]?.enabled === false) continue;
       let chatIds = [];
       try { chatIds = parseIdList(readPluginConfig(entry.plugin, entry.configSchema).notifyChatIds); }
-      catch { /* unreadable config: nothing to send to */ }
+      catch {}
       for (const chatId of chatIds) {
+        if (skip) {
+          let skipped = false;
+          try { skipped = skip({ plugin: entry.plugin, channelId: entry.channelId, chatId }) === true; }
+          catch (err) { logger('error', `chat notify skip check failed (${key} -> ${chatId}): ${err?.message || err}`); }
+          if (skipped) continue;
+        }
         const chatKey = `${entry.platform}:${chatId}`;
         if (chatContext.isMuted(chatKey)) {
-          try { chatContext.incrementMuted(chatKey); } catch { /* best effort */ }
+          try { chatContext.incrementMuted(chatKey); } catch {}
           continue;
         }
-        // Sequenced per channel by the limiter's FIFO; failures are logged,
-        // never thrown (the caller is an event listener on the run).
         limiterFor(key).send(message, (m) => channelHost.sendMessage({
           plugin: entry.plugin, channelId: entry.channelId, chatId, message: m,
         })).then((sent) => {
@@ -63,10 +47,6 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
   }
 
   return {
-    /**
-     * Subscribe one live run. `entry` is the server's runs-Map record — title
-     * is read at SEND time (titles generate mid-run).
-     */
     attach(orch, { runId, entry } = {}) {
       const meta = () => ({
         runId,
@@ -76,13 +56,7 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
         runEngines: orch?.state?.runEngines,
         totalActiveMs: orch?.state?.totalActiveMs,
         elapsedMs: orch?.state?.elapsedMs,
-        // renderDone reports directions the run never applied. Omitting this made
-        // that warning unreachable from chat — which is the one surface where
-        // /direct is used, so the user who posted a direction was the one user who
-        // could not be told it went unread. The CLI twin (cli/render.mjs) reads
-        // orch.state directly and has always shown it.
         directions: orch?.state?.directions,
-        // Away mode's {decisions, flagged}: the finished message says how many answers to check.
         night: orch?.state?.night,
       });
       const guard = (fn) => (payload) => {
@@ -90,13 +64,8 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
       };
 
       orch.on('question', guard((payload) => {
-        if (payload?.storyEdit === true) return;   // a Story edit's repaint of the open ask, not a new question
         if (getPrefsSafe().notify.question === false) return;
-        const p = payload || {};
-        // Slice 18 (D6): only a gap stop asks where it is answered; a throw or a non-boolean keeps the card words.
-        let hasChat;
-        if (p.stop?.form === 'gaps') { try { hasChat = whereToAnswer(runId)?.hasChat; } catch { hasChat = undefined; } }
-        deliver(renderQuestion(typeof hasChat === 'boolean' ? { ...meta(), hasChat } : meta(), p));
+        deliver(renderQuestion(meta(), payload || {}));
       }));
 
       orch.on('error', guard((payload) => {
@@ -106,11 +75,8 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
 
       orch.on('done', guard((payload) => {
         const status = payload?.status || 'done';
-        if (status === 'error') return; // the richer 'error' event already went out
+        if (status === 'error') return;
         const prefs = getPrefsSafe().notify;
-        // Which preference gates a pause follows its reason (failure-policy.mjs):
-        // an error-pause IS the failure notification (no 'error' event precedes
-        // it), so notify.error gates it, not notify.paused.
         const gate = status === 'paused' ? prefs[pauseConsequences(payload?.reason).notifyPref] : prefs.done;
         if (gate === false) return;
         deliver(renderDone(meta(), payload || {}));
@@ -121,20 +87,15 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
       }
     },
 
-    /**
-     * A scheduled-run notification. Run outcomes are skipped: the fired run's own
-     * done/error events already reached chat through attach().
-     */
     notifySchedule(notification) {
       try {
         if (!notification || ['completed', 'run_error', 'run_paused', 'retrying'].includes(notification.kind)) return;
         let prefs; try { prefs = getPrefs(); } catch { prefs = { notify: {} }; }
         if (prefs.notify?.schedule === false) return;
-        deliver(renderSchedule(notification));
+        deliver(renderSchedule(notification), (dest) => skipNotice?.(notification, dest));
       } catch (err) { logger('error', `chat notifier: ${err?.message || err}`); }
     },
 
-    /** The away hours started or ended by themselves; the caller sends only when a run is touched. */
     notifyAway(text) {
       try {
         let prefs; try { prefs = getPrefs(); } catch { prefs = { notify: {} }; }
@@ -151,8 +112,6 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
       } catch (err) { logger('error', `chat notifier: ${err?.message || err}`); }
     },
 
-    /** The Test button / smoke path: send one message to one channel's
-     *  notifyChatIds directly (no prefs gating — an explicit user action). */
     async sendTest(plugin, channelId, message) {
       const entry = channelHost.list().find((e) => e.plugin === plugin && e.channelId === channelId);
       if (!entry) throw new Error(`no such chat channel "${plugin}/${channelId}"`);

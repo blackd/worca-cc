@@ -1,0 +1,309 @@
+import { zonedParts, zonedToUtc, describeRule, isSubDaily } from '../../../src/shared/schedule/recurrence.mjs';
+import { SCAN_DEFAULT, SCAN_WORDS } from '../../../src/shared/hindsight.mjs';
+import { pauseWord } from '../../../src/shared/pause-words.mjs';
+import { DEFRAGMENT_GONE_KIND, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const WD_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WD_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const pad = (n) => String(n).padStart(2, '0');
+
+export const toMs = (v) => (typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN);
+
+export function dayNumber(ms, tz) {
+  const p = zonedParts(ms, tz);
+  return Math.floor(Date.UTC(p.y, p.m - 1, p.d) / DAY);
+}
+export const weekdayOf = (dayNo) => (new Date(dayNo * DAY).getUTCDay() + 6) % 7;
+export function dayStart(dayNo, tz) {
+  const d = new Date(dayNo * DAY);
+  return zonedToUtc({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), hh: 0, mm: 0 }, tz);
+}
+
+export function inWords(ms) {
+  if (!(ms > 0)) return 'now';
+  if (ms < MIN) return 'in under 1 min';
+  if (ms < HOUR) return `in ${Math.floor(ms / MIN)} min`;
+  if (ms < DAY) {
+    const h = Math.floor(ms / HOUR), m = Math.floor((ms % HOUR) / MIN);
+    return m ? `in ${h} h ${m} min` : `in ${h} h`;
+  }
+  const d = Math.floor(ms / DAY);
+  return d === 1 ? 'in 1 day' : `in ${d} days`;
+}
+
+export function durationWords(ms) {
+  if (!(ms >= MIN)) return 'under 1 min';
+  if (ms < HOUR) return `${Math.floor(ms / MIN)} min`;
+  const h = Math.floor(ms / HOUR), m = Math.floor((ms % HOUR) / MIN);
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+export function dayKey(ms, tz) {
+  const p = zonedParts(ms, tz);
+  return `${p.y}-${pad(p.m)}-${pad(p.d)}`;
+}
+export function dayTitle(ms, tz) {
+  const p = zonedParts(ms, tz);
+  return `${WD_SHORT[weekdayOf(dayNumber(ms, tz))]}, ${MONTHS[p.m - 1]} ${p.d}`;
+}
+export function timeOf(ms, tz) {
+  const p = zonedParts(ms, tz);
+  return `${pad(p.hh)}:${pad(p.mm)}`;
+}
+export const weekdayShort = (ms, tz) => WD_SHORT[weekdayOf(dayNumber(ms, tz))];
+const ahead = (ms, now, tz) => dayNumber(ms, tz) - dayNumber(now, tz);
+
+export function dayWord(ms, now, tz) {
+  const d = ahead(ms, now, tz);
+  if (d === 0) return 'today';
+  if (d === 1) return 'tomorrow';
+  if (d === -1) return 'yesterday';
+  return `on ${dayTitle(ms, tz)}`;
+}
+
+export const instantWords = (ms, now, tz) => `${timeOf(ms, tz)} ${dayWord(ms, now, tz)}`;
+
+const UTC_INSTANT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;
+export function localMessage(text, now, tz) {
+  return String(text || '').replace(UTC_INSTANT, (m) => {
+    const ms = Date.parse(m);
+    return Number.isFinite(ms) ? instantWords(ms, now, tz) : m;
+  });
+}
+
+export function chipWords(ms, now, tz) {
+  const d = ahead(ms, now, tz);
+  if (d === 0) return `Today ${timeOf(ms, tz)}`;
+  if (d >= 1 && d <= 6) return `${weekdayShort(ms, tz)} ${timeOf(ms, tz)}`;
+  return dayTitle(ms, tz);
+}
+
+export function groupOf(ms, now, tz) {
+  const d = ahead(ms, now, tz);
+  if (d <= 0) return { key: 'today', title: 'Today', sub: dayTitle(ms, tz) };
+  if (d === 1) return { key: 'tomorrow', title: 'Tomorrow', sub: dayTitle(ms, tz) };
+  const p = zonedParts(ms, tz);
+  if (d <= 6) return { key: dayKey(ms, tz), title: WD_LONG[weekdayOf(dayNumber(ms, tz))], sub: `${MONTHS[p.m - 1]} ${p.d}` };
+  return { key: dayKey(ms, tz), title: dayTitle(ms, tz), sub: '' };
+}
+
+export const onceSentence = (ms, now, tz) => `Once, ${dayWord(ms, now, tz)} at ${timeOf(ms, tz)}`;
+
+const isSeries = (item) => !!item && item.kind === 'recurring';
+export const isResumeTicket = (item) => !!item && !isSeries(item) && !item.scheduleId && !!item.resumePipelineId;
+
+export function closedRule(item) {
+  if (isSeries(item)) {
+    const whole = describeRule(item.rule);
+    if (item.status !== 'active' || !item.rule || isSubDaily(item.rule) || !item.rule.time) return whole;
+    return whole.replace(` at ${item.rule.time}`, '');
+  }
+  if (isResumeTicket(item)) return `Resumes ‘${item.title || 'a paused run'}’`;
+  return 'Once';
+}
+
+export const graceWords = (min) => (min >= 60 && min % 60 === 0 ? `${min / 60} h` : `${min} min`);
+
+const offlineLine = (item) => (item.ifMissed === 'skip' ? 'Skipped if Worca was off'
+  : `Late start if Worca was off: up to ${graceWords(item.graceMin ?? 360)}`);
+const OVERLAP_LINE = { skip: 'Skipped if the last run is still going', queue: 'Waits if the last run is still going', start: 'Starts even if the last run is still going' };
+const failuresLine = (n) => (!n ? 'Never pauses after failures' : n === 1 ? 'Pauses after 1 failure' : `Pauses after ${n} failures`);
+
+export function ruleLines(item, { chainHead = false } = {}) {
+  if (isSeries(item)) return [offlineLine(item), OVERLAP_LINE[item.overlap] || OVERLAP_LINE.skip, failuresLine(item.maxFailures)];
+  const policy = item.after && item.after.policy;
+  if (policy === 'hold') return ['Waits for its run sequence'];
+  if (item.after) return [policy === 'any' ? 'Starts even if the run before it fails' : 'Stops if the run before it fails'];
+  return chainHead ? [offlineLine(item), 'Row stops if a run fails'] : [offlineLine(item)];
+}
+
+const LAST_RESULT = { error: 'ended with an error', stopped: 'was stopped', running: 'is running', paused: 'is paused', interrupted: 'was interrupted', failed: 'could not start' };
+export function lastRunLine(lastRun, now, tz) {
+  const at = lastRun ? toMs(lastRun.at) : NaN;
+  if (!Number.isFinite(at)) return '';
+  const d = ahead(at, now, tz);
+  const day = d === 0 ? 'Today' : d === -1 ? 'Yesterday' : dayTitle(at, tz);
+  const result = lastRun.outcome === 'finished'
+    ? (lastRun.durationMs != null ? `finished in ${durationWords(lastRun.durationMs)}` : 'finished')
+    : LAST_RESULT[lastRun.outcome] || 'started';
+  return `${day} at ${timeOf(at, tz)}, ${result}`;
+}
+
+const OUTCOME = {
+  error: ['Ended with an error', 'red'], failed: ['Could not start', 'red'], stopped: ['Stopped', 'muted'],
+  paused: ['Paused', 'amber'], interrupted: ['Interrupted', 'amber'], running: ['Running now', 'ink'], gone: ['Started', 'muted'], skipped: ['Skipped', 'muted'],
+  canceled: ['Did not start, canceled', 'muted'],
+};
+const SCAN_SAYS = Object.values(SCAN_WORDS);
+export function outcomeWords(start, { personShown = () => '', personLabel = () => '' } = {}) {
+  let text, tone;
+  if (start.outcome === 'finished') { text = start.durationMs != null ? `Finished in ${durationWords(start.durationMs)}` : 'Finished'; tone = 'green'; }
+  else if (start.outcome === 'missed') { text = 'Did not start'; tone = start.resolved ? 'muted' : 'amber'; }
+  else [text, tone] = OUTCOME[start.outcome] || ['Started', 'muted'];
+  if (start.outcome === 'skipped' && SCAN_SAYS.includes(start.skipReason)) text = `Skipped. ${start.skipReason}`;
+  const late = start.late;
+  if (late) {
+    if (late.byPerson && !personShown(late.by)) text = 'Started late by you';
+    else if (late.byPerson) text = `Started late by ${personLabel(late.by)}`;
+    else text = 'Started late';
+  }
+  return { text, tone };
+}
+
+export const KIND = {
+  missed: ['Missed', 'amber'], failed: ['Failed', 'red'], run_error: ['Error', 'red'], paused: ['Paused', 'amber'],
+  run_paused: ['Paused', 'amber'], skipped: ['Skipped', 'grey'], late: ['Late', 'blue'], retrying: ['Retrying', 'grey'],
+  completed: ['Completed', 'green'], ended: ['Ended', 'grey'], started: ['Started', 'blue'],
+  automation_started: ['Started', 'blue'], automation_skipped: ['Skipped', 'grey'], automation_queued: ['Queued', 'grey'],
+  'automation_awaiting-approval': ['Approve?', 'amber'], automation_done: ['Done', 'green'], automation_failed: ['Failed', 'red'],
+  pr_auto: ['Pull request', 'amber'],
+  sequence_stopped: ['Stopped', 'red'],
+  [DEFRAGMENT_GONE_KIND]: ['Gone', 'amber'],
+};
+const AFTER_WORD = { running: 'running', starting: 'starting', created: 'starting', pausing: 'pausing', paused: 'paused', scheduled: 'scheduled', firing: 'starting', fired: 'starting',
+  done: 'finished', error: 'ended with an error', stopped: 'stopped', interrupted: 'interrupted', missed: 'missed', canceled: 'canceled', failed: 'could not start', skipped: 'skipped' };
+export const afterWord = (a, { waiting = false } = {}) => (a && a.status
+  ? (waiting && a.status === 'interrupted' ? 'interrupted, waits for a Resume' : (AFTER_WORD[a.status] || a.status))
+  : 'waiting');
+
+const pausedWhy = (words) => pauseWord(words.replace(/ /g, '_'), 'feed');
+const RESUME_ON = /\s*[;—]?\s*resume on (.+?) to continue now\.$/;
+
+export function plainFeedMessage(message) {
+  const s = String(message || '');
+  const p = /^paused \(([^)]+)\)(?::\s*|\.)?([\s\S]*)$/.exec(s);
+  if (p) {
+    const resume = RESUME_ON.exec(p[2]);
+    const why = pausedWhy(p[1]);
+    return { text: `paused${why ? ` · ${why}` : ''}${resume ? `. Resume on ${resume[1]} to continue now.` : ''}`,
+      detail: p[2].replace(RESUME_ON, '').trim() };
+  }
+  const raw = /^(ended with an error|could not start): ([\s\S]+?)\.?$/.exec(s);
+  if (raw) return { text: raw[1], detail: raw[2] };
+  return { text: s, detail: '' };
+}
+
+const prevName = (prev) => `‘${(prev && prev.title) || 'the run before it'}’`;
+const prevFailedRun = (prev) => prev.state === 'failed' && !!prev.pipelineId && prev.ticketStatus !== 'missed';
+
+export const afterName = (prev) => `After ${prevName(prev)}`;
+
+export function lineSpot(i) {
+  if (i === 0) return 'Next';
+  const n = i + 1;
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  return `${n}${teen ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`;
+}
+
+export const runningWords = (since, now) => (Number.isFinite(since) ? `running now · ${durationWords(Math.max(0, now - since))}` : 'running now');
+
+const headOf = (mark, text, tone = 'muted', since = null) => ({ mark, text, tone, since });
+export function headWords(prev, now) {
+  if (!prev) return null;
+  if (prev.interrupted || prev.runStatus === 'interrupted') return headOf('wait', 'interrupted, waits for a Resume', 'warn');
+  if (prev.state === 'current') {
+    if (prev.firing || !prev.pipelineId) return headOf('live', 'starting now');
+    if (prev.runStatus === 'paused' || prev.runStatus === 'pausing') return headOf('wait', 'paused', 'warn');
+    const since = Number.isFinite(prev.runningSince) ? prev.runningSince : null;
+    return headOf('live', runningWords(since, now), 'muted', since);
+  }
+  if (prev.state === 'done') return headOf('done', 'finished');
+  if (prev.state === 'failed') {
+    if (!prevFailedRun(prev)) return headOf('bad', 'did not start', 'warn');
+    return headOf('bad', prev.runStatus === 'stopped' ? 'was stopped' : 'ended with an error', 'warn');
+  }
+  return headOf('wait', 'has not started yet');
+}
+
+export const timeHeadWords = (at, now, tz) => headOf('time', `${dayWord(at, now, tz)} at ${timeOf(at, tz)}`);
+
+export function stopTitle(title, reason) {
+  const t = `‘${title || 'Scheduled run'}’`;
+  if (reason === 'failed') return `${t} ended with an error`;
+  if (reason === 'stopped') return `${t} was stopped`;
+  if (reason === 'not-started') return `${t} could not start`;
+  if (reason === 'canceled') return `${t} was canceled`;
+  if (reason === 'skipped') return `${t} was skipped`;
+  return `${t} stopped`;
+}
+
+export const behindWords = (n) => (n === 1 ? '1 run waits behind it' : n > 1 ? `${n} runs wait behind it` : '');
+
+export function memberWhen(prevPos, prev, policy) {
+  const who = prevPos ? `run ${prevPos}, ${prevName(prev)},` : prevName(prev);
+  return `When ${who} ${policy === 'any' ? 'ends' : 'finishes'}`;
+}
+
+export function memberChip(prevPos, prev, before, isNext) {
+  if (isNext) {
+    const who = prevPos ? `Run ${prevPos}` : prevName(prev);
+    if (prev && prev.state === 'failed') {
+      if (!prevFailedRun(prev)) return `${who} did not start`;
+      return prev.runStatus === 'stopped' ? `${who} was stopped` : `${who} ended with an error`;
+    }
+    if (prev && prev.state === 'current') return prev.firing ? `${who} is starting now` : `${who} is running now`;
+    if (prev && prev.state === 'done') return `${who} finished`;
+    return `${who} has not started yet`;
+  }
+  return before === 1 ? '1 run waits before it' : `${before} runs wait before it`;
+}
+
+export const cancelWaitingLabel = (n) => (n === 1 ? 'Cancel the 1 that waits' : `Cancel the ${n} that wait`);
+
+export function headline({ needs = 0, next = null, empty = false, ran = false, waiting = 0, now }) {
+  if (empty) return ran ? 'Nothing is scheduled' : 'Nothing is scheduled yet';
+  if (needs > 0) return needs === 1 ? '1 thing needs you' : `${needs} things need you`;
+  if (next != null && Number.isFinite(next)) return `Next run starts ${inWords(next - now)}`;
+  if (waiting > 0) return waiting === 1 ? '1 run waits its turn' : `${waiting} runs wait their turn`;
+  return 'Nothing has a start time';
+}
+
+function nextLocal(now, tz, hh, mm) {
+  const today = dayNumber(now, tz);
+  for (const dayNo of [today, today + 1, today + 2]) {
+    const d = new Date(dayNo * DAY);
+    const at = zonedToUtc({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), hh, mm }, tz);
+    if (at > now) return at;
+  }
+  return now + DAY;
+}
+
+export const SCHEDULE_EXAMPLES = Object.freeze([
+  Object.freeze({
+    id: 'deps', time: '02:00', title: 'Upgrade dependencies and create a PR', sub: 'Once, tonight',
+    task: 'Upgrade dependencies and create a PR.',
+    pick: (now, tz, defaults = {}) => ({ scheduledFor: new Date(nextLocal(now, tz, 2, 0)).toISOString(), ifMissed: defaults.ifMissed, graceMin: defaults.graceMin }),
+  }),
+  Object.freeze({
+    id: 'links', time: '07:30', title: 'Find broken links in the docs', sub: 'Every Monday',
+    task: 'Find broken links in the docs and fix the ones with an obvious new address.',
+    pick: (now, tz, defaults = {}) => ({
+      repeat: { rule: { freq: 'weekly', interval: 1, weekdays: ['mo'], time: '07:30', tz }, overlap: 'skip', maxFailures: 3 },
+      ifMissed: defaults.ifMissed, graceMin: defaults.graceMin,
+    }),
+  }),
+  Object.freeze({
+    id: 'tests', time: 'After', title: 'Add tests when a run finishes', sub: 'Once, on the branch that run leaves',
+    task: 'Add tests for the code the run before this one changed.',
+    pick: () => ({ after: null, afterPolicy: 'done', sourceFromPrevious: true }),
+  }),
+]);
+
+export const scanSizeOf = (summary) => (capabilitiesOf(summary?.workflowId).scansRuns ? summary.scanRuns ?? SCAN_DEFAULT : null);
+
+const EMPTY_SCANS = [SCAN_WORDS.NOTHING_NEW, SCAN_WORDS.NO_RUNS];
+
+export function emptyScanWords(schedule, now, tz) {
+  const at = toMs(schedule.lastSkip?.at);
+  if (scanSizeOf(schedule.summary) == null || !EMPTY_SCANS.includes(schedule.lastSkip?.reason) || !Number.isFinite(at)) return '';
+  const days = -ahead(at, now, tz);
+  const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : days <= 7 ? `Last ${WD_LONG[weekdayOf(dayNumber(at, tz))]}` : dayTitle(at, tz);
+  return `${day}: no new runs, nothing started`;
+}
+
+export const scanNotStarted = (answer) => answer?.status === 'skipped' && SCAN_SAYS.includes(answer.failReason);

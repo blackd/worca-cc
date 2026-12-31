@@ -1,0 +1,48 @@
+import { roleSummaries, reviewedLine } from '../../../src/shared/review/role-review.mjs';
+import { fold, buildCheckFold } from './check-row.mjs';
+import { button, h as el } from '../dom.mjs';
+
+function statusOf(f) {
+  if (f.status === 'fixed') return { cls: ' fixed', text: Number.isFinite(f.fixedIn) ? `fixed in v${f.fixedIn}` : 'fixed' };
+  if (f.status === 'disputed') return { cls: ' disputed', text: 'disputed' };
+  return { cls: '', text: 'open' };
+}
+
+export function findingList(doc, findings, sectionFallback) {
+  const list = el(doc, 'ul', 'plan-findings'); list.hidden = true;
+  for (const f of findings) {
+    const s = statusOf(f);
+    const li = el(doc, 'li', 'plan-finding');
+    li.append(el(doc, 'span', `plan-sev plan-sev-${f.severity}`, f.severity),
+      el(doc, 'span', 'plan-finding-section', f.section || sectionFallback),
+      el(doc, 'span', 'plan-finding-fix', f.fix || f.title),
+      el(doc, 'span', `plan-finding-status${s.cls}`, s.text));
+    if (f.status === 'disputed' && f.reason) li.appendChild(el(doc, 'span', 'plan-finding-reason', f.reason));
+    list.appendChild(li);
+  }
+  return list;
+}
+
+export function buildRoleFold(doc, roleReviews, { sectionFallback = 'Plan', node } = {}) {
+  const scope = node === undefined ? {} : { node };
+  const roles = roleSummaries(roleReviews, scope);
+  if (!roles.length) return null;
+  const f = buildCheckFold(doc, { items: roles.map((r) => ({ id: r.key, label: r.text, pass: r.open === 0 })) });
+  f.line.classList.add('plan-role-line');
+  f.rows.classList.add('plan-roles');
+  f.line.querySelector('.plan-fold-text').textContent = reviewedLine(roleReviews, scope);
+  [...f.rows.children].forEach((row, i) => {
+    const r = roles[i];
+    if (r.open) {
+      const mark = row.querySelector('.plan-check-mark');
+      mark.textContent = '!'; mark.setAttribute('aria-label', 'open issues');
+    }
+    if (!r.findings.length) return;
+    const list = findingList(doc, r.findings, sectionFallback);
+    const show = fold(button(doc, 'Show', { size: 'sm', cls: 'plan-check-show' }), list);
+    show.addEventListener('click', (e) => { e.stopPropagation(); show.textContent = list.hidden ? 'Show' : 'Hide'; });
+    row.appendChild(show);
+    row.after(list);
+  });
+  return { line: f.line, rows: f.rows };
+}

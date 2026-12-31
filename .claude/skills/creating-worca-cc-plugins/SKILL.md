@@ -44,6 +44,7 @@ worca plugin validate ./my-plugin --run-cases                  # lint, then RUN 
 worca script test tidy                                         # one bench run of a linked/installed script
 worca script test tidy --all                                   # its saved cases; exit 1 = a case failed
 worca plugin doctor my-plugin
+worca plugin files my-plugin --project ../app                 # show, then --write, the files the plugin brings
 ```
 
 `link` takes a **dir**, not a name — the name comes from the manifest. Linked plugins refuse `update`.
@@ -71,6 +72,7 @@ Only `name` is required. Unknown fields are warnings (errors under `--strict`).
 | `taskSources[].module` | must start `./`, no `..`, no backslashes |
 | `taskSources[].configSchema[]` | persistent config — `text` \| `select`, plus `secret`/`required`/`default`/`help`/`options`/`advanced` (`advanced: true` folds an optional tuning field under **More options**; hosts older than this ignore it with an unknown-field warning) |
 | `taskSources[].multiProfile` | `true` → one install holds several independent configurations (two Jira servers, two orgs), each with its own config/secrets/state. Users create profiles in the UI and bind each project/workspace to one. Omit it and the source uses a single implicit `default` profile — identical to before profiles existed |
+| `taskSources[].timeoutMs` | optional integer, 5000–120000 ms: the time one op may run before its child is killed (default 30000), for ops such as a headless-browser sign-in renewal. Out of range gives a warning and the default (an error under `--strict`). Host limits of their own: Chat task lookups 20 s, the Requirements capability probe 10 s (keep `capabilities` fast and sign-in-free), attachment downloads 2 min; Requirements import/export and the Ticket updates project list use 60 s or your longer value. A hosted Worca behind Cloudflare ends a request at 100 s (HTTP 524) while the op runs on (docs/remote-access.md "Limits"). Older hosts ignore the key with an unknown-field warning |
 | `taskSources[].inputs[]` | per-run UI — see next table. **Exactly one `task-browser` required** |
 | `models[]` | catalog entries: `id`, `label`, `efforts`, `env` (literal or `{"secret": "<key>"}`), `cost` (`{free:true}` \| `{perMtok:{…}}`), and `upstream` for a bridged model — `{provider: "copilot"\|"openai"\|"anthropic", api: "anthropic"\|"openai-chat"\|"openai-responses", model, baseUrl?, apiKey? (a `${VAR}` ref only, never a literal), headers?, capabilities? (toolCalls, vision, reasoning, maxPromptTokens, maxOutputTokens, reasoningEfforts)}`. A `copilot` entry resolves against each user's own sign-in |
 | `modelSecrets[]` | `{key, label}` — the secrets `models[].env` may reference; prompted for at install. With the credential broker on, each person adds the key on the key page instead (a per-person `p-<plugin>-<key>` slot): keep `ANTHROPIC_BASE_URL` a literal URL and put the secret only in `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` (docs/credential-broker.md "Plugin slots") |
@@ -130,10 +132,10 @@ export default function createTaskSource(ctx) {
 | Op | Signature | Returns |
 |---|---|---|
 | `validateConfig` | `()` | `{ok:true, identity?}` \| `{ok:false, errors:[{field,message}]}` — gates the whole pane |
-| `listTasks` | `({inputs, search, cursor})` | `{tasks:[{id,title,url,state,labels,updatedAt}], cursor?}` |
-| `getTask` | `(id)` — **positional** | `{...summary, body /* markdown */, meta}` |
+| `listTasks` | `({inputs, search, cursor})` | `{tasks:[{id,title,url,state,labels,updatedAt,key?}], cursor?}`; the list shows `key` before the title instead of `id` (a mail's sender when the id is an opaque handle); `''` shows none |
+| `getTask` | `(id)` — **positional** | `{...summary, body /* markdown */, meta, attachments?}`, with `attachments?: [{id, name, mime, bytes}]` |
 | `reportResult` | `(id, {status, summary, links, inputs, move?})` — **positional**; `status` ∈ `started` \| `needs-human` \| `failed` \| `completed` \| `pr-opened` (more may be added). Apply a legacy close or transition only on `completed`; treat any other or unknown status as comment-only | anything; with `move` (Ticket updates): `{moved: {from, to} \| null, note}` |
-| `capabilities` | `({inputs})` — optional | `{writeBack, incrementalSync, export?, import?, ticketUpdates?}`; missing → `writeBack: true`; `export: true` turns on the export ops below, `import: true` the import ops, `ticketUpdates: true` the Ticket updates ops |
+| `capabilities` | `({inputs})` — optional | `{writeBack, incrementalSync, export?, import?, ticketUpdates?, attachments?}`; missing → `writeBack: true`; `export: true` turns on the export ops below, `import: true` the import ops, `ticketUpdates: true` the Ticket updates ops; `attachments: true` has Worca copy `getTask`'s attachments into the run |
 | `exportOptions` | `({project?, issueType?})` — optional, export | `{projects:[{value,label}], issueTypes?, priorities?, criteriaFields?, doneStatus, tooOld?}` — `issueTypes` with a project, the last two with both |
 | `createTicket` | `({ticket})` — optional, export | `{key, url, fingerprint}` \| `{refused:{field, message}}` |
 | `updateTicket` | `({key, ticket})` — optional, export | `{key, url, fingerprint}` \| `{gone:true}` \| `{refused}` |
@@ -143,7 +145,7 @@ export default function createTaskSource(ctx) {
 | `importOptions` | `({})` — optional, import | `{projects:[{value,label}]}` — may be the same list as `exportOptions({})`'s projects; it is its own op because a source may import without exporting |
 | `searchTickets` | `({project?, search?, cursor?})` — optional, import | `{tickets:[{key,title,url,type,status,updatedAt}], cursor?}` — no search: most recently updated first; a pasted key or ticket link finds that ticket in any project |
 | `importTicket` | `({key, criteriaField?})` — optional, import | `{key, url, title, description, criteria, comments, commentsTotal, restrictedComments, attachments, meta, fingerprint}` \| `{gone:true}` |
-| `downloadAttachment` | `({key, id, maxBytes, dest})` — optional, import | the body written to `dest`, and `{name, mime, bytes}` \| `{tooLarge:true, bytes}` \| `{gone:true, forbidden?}` |
+| `downloadAttachment` | `({key, id, maxBytes, dest})` — optional, import or attachments; `key` is the ticket key or, for a run, the task id | the body written to `dest`, and `{name, mime, bytes}` \| `{tooLarge:true, bytes}` \| `{gone:true, forbidden?}` |
 | `listProjects` | `({})` — the project input's `optionsFrom` | `[{value, label, name?}]`; `name` (optional) is the project's name alone, for Ticket updates' chips; `value` is the project's key: at most one `/` (GitHub's `owner/repo`), each part 1 to 100 characters and never `.` or `..`; control characters, `\`, `?`, `#` and `%` are refused |
 | `listStatuses` | `({project})` — optional, Ticket updates | `[{value, label, category}]`, every status of the project once; `category` one of `todo`, `in_progress`, `done`, `cancelled` |
 | `legacyMove` | `({})` — optional, Ticket updates | `{field, target}`: your old "on completion" config key and what it means: `{category: 'done'}`, `{typed: '<text>'}` or `null` |
@@ -165,8 +167,8 @@ The export ops (Requirements' **Export to a tracker**) receive a tool-neutral ti
 create (Worca finds a ticket whose create answer was lost by it), add labels on an update without removing any, and return
 `fingerprint`: a hash of the description as your tracker stores it (read it back), normalised so the same stored text
 always gives the same string. Worca compares fingerprints only. A field the tracker refuses and a ticket that is gone are
-results (`refused`, `gone`), not throws; every call runs in the host, never from the browser, with a 60 s limit. The
-reference implementation is `plugins/jira-source`.
+results (`refused`, `gone`), not throws; every call runs in the host, never from the browser, with a 60 s limit (or your
+longer `timeoutMs`). The reference implementation is `plugins/jira-source`.
 
 The import ops (Requirements' **New feature › From a ticket…**) only read. `importTicket` answers the ticket tool-neutrally:
 `description` and comment bodies as Markdown (never HTML), `criteria` only from a field (`{field:{id,name}, items}`, else
@@ -181,6 +183,13 @@ the body into `dest` — a fixed file name inside a fresh private folder the hos
 wrote on any failure or once the body grows past `maxBytes`, and never writes anywhere else. Worca checks the file before it
 trusts it.
 
+**Attachments (`attachments`).** With `capabilities().attachments: true`, a run started from a task gets the files `getTask`
+lists as `attachments`. Worca downloads each with `downloadAttachment` (`key` is the task id), under the same rules as import,
+before the first agent starts, and puts them into the run's files under safe unique names. Every type is accepted, within 20
+files, 25 MB each and 100 MB in all. A file over a limit, one without an `id` and one whose download fails are skipped: they
+are named in the run log and at the end of the task ("Attachments not copied: …"), and the run goes on. Without
+`attachments: true` (or without `capabilities`) nothing changes. Both are additive, so the API stays 5.
+
 `ctx` = `{ apiVersion, profile, config, state: {get, set}, log }` — `apiVersion` is the negotiated highest version your range admits.
 
 - `ctx.config` — `configSchema` values, defaults applied, `{"$env":"VAR"}` already resolved
@@ -194,7 +203,7 @@ Throw `Object.assign(new Error(msg), { kind })` to pick the error kind:
 ## Runtime model — design around it
 
 One `node` child process **per op**. No daemon, no reuse. Env is scrubbed to `{PATH, HOME}` only.
-Payload arrives on stdin, one JSON frame leaves on stdout, process exits. 30s timeout → SIGKILL.
+Payload arrives on stdin, one JSON frame leaves on stdout, process exits. 30 s timeout (or the source's `timeoutMs`) → SIGKILL.
 
 ## Agents & templates (API 3)
 
@@ -217,7 +226,15 @@ An agent sidecar is meta v2: typed PORTS replace the v1 channel vocabulary.
 - `humanEffort` (optional): `{ "factor": <number ≥ 0> }` scales the human-hours estimate of this
   agent's executions, `{ "hours": <number ≥ 0> }` fixes it per execution; `{ "factor": 0 }` opts out.
   Absent → the heuristic (code delta, md/json outputs, verifier reads). Invalid → ignored with a warning.
+- `modelRole` (optional): the model role the agent's steps follow while nobody picked a model; one of `deep`, `everyday` or
+  `quick`. Without it the step's name decides: plans and reviews follow Deep thinking, every other step Everyday tasks.
+  A workspace variant without it takes the role of the agent it stands in for. A model the user picks wins. Prefer it to
+  a fixed model in the workflow. Any other value → ignored with a warning.
 - `progressStage` (optional): the stage of the run progress bar this agent advances; one of `plan`, `build`, or `review`. Omit for agents that don't fit the bar.
+- `sideEffect: "code"` (optional): the agent edits the run's checkout. It gets the tools for that, and Worca adds
+  its rule on code comments to the prompt (none unless the task or the project asks for them). An agent whose job is
+  comments, such as writing docstrings, says its own rule in a `## Code comments` section; Worca then adds nothing.
+- `writes: "outputs"` (optional): the agent may write only its own output files: it holds only Read, Write, Edit, MultiEdit, Grep, Glob and Skill (its fan-out sub-agents get no shell), and it gets a write guard, no MCP server, no scratch folder and no request to write memory notes. It does not start on another engine, in a remote sandbox or in a shared session, and it cannot go with `sideEffect` or `extraFiles` or feed an expanding step. An exported workflow cannot hold the restriction: the export keeps only those tools and says so in its warnings.
 - `placeable: false` keeps an agent off the composer canvas (off-pipeline scanners).
 - `agentFile`: optional; the prompt file for this agent. It is a **plain basename inside
   `agents/`** — no `/`, no `..`, never absolute. Defaults to nothing (the scaffold writes
@@ -319,7 +336,7 @@ reviewer — copy its shape:
     "summary": "Two findings I would waive if the deviation was intended.",
     "findings": [
       { "id": "f1", "severity": "major", "title": "Plan deviation: the retry lives in the caller", "detail": "The plan put it in the client. Was that intentional?" },
-      { "id": "f2", "severity": "minor", "title": "No unit test for the empty-list branch", "detail": "It is covered by the integration test only." }
+      { "id": "f2", "severity": "minor", "title": "An empty list shows no message", "detail": "The page stays blank. Was that wanted?" }
     ]
   }
 }
@@ -715,7 +732,7 @@ Copy its shape for a plain HTTP-API source.
 Patterns it doesn't show, for connectors that need them: with `multiProfile`, key any
 self-managed on-disk storage by `ctx.profile`. When wrapping an **external CLI** as the
 backend, keep a single subprocess seam with error-kind mapping, detach anything interactive
-(e.g. a browser login) so it outlives the 30s op timeout, and pin the CLI's config via an
+(e.g. a browser login) so it outlives the op timeout (30 s, or `timeoutMs`), and pin the CLI's config via an
 env var so nothing depends on the server's cwd. For **per-run write-back**, add a
 `writeBack` select to `inputs` (default `no`); the host pins the run's inputs on the row and
 passes them to `capabilities({inputs})` / `reportResult`, so only runs that opted in are

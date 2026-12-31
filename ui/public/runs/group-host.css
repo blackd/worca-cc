@@ -1,0 +1,6 @@
+.feature-page{padding:0;}
+.feature-page > :is(.feature-page-loading,.feature-page-gone,.feature-page-error){margin:0;padding:28px 32px;}
+@media (max-width:640px){.main{--main-pad-y:16px;--main-pad-x:16px;padding:var(--main-pad-y) var(--main-pad-x) 32px;}.feature-page > :is(.feature-page-loading,.feature-page-gone,.feature-page-error){padding:16px;}}
+.feature-page-gone,.feature-page-loading{color:var(--ink-3);}
+.feature-page-error{color:var(--red-ink);}
+.feature-page-error .btn{margin-left:8px;}

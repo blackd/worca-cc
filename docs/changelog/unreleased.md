@@ -3,19 +3,728 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
-## Shaper builds features as small runs by default
+## A new memory: two short lists, and Hindsight
 
-**Shaper small runs moved from Labs to Beta and are on by default.**
+**The first start of this version deletes Worca's old memory for good. There is no copy.**
 
-Pick Shaper and a feature is built as small runs: Start with Effort, Story criteria, Runs, a Verifier and Ship, with nothing to switch on first. To go back to the earlier Shaper path, switch off **Shaper small runs** in Settings › Labs or run `worca flags off shaperSmallRuns`. Ordinary runs are not changed.
+The old memory was a set of note files: global notes, project notes and notes shared with a team. If one of them holds
+something you still need, copy it out of `~/.worca-cc/memory` before you update. Everything else stays: your projects, runs,
+chats, settings and files. A folder that could not be removed is named by `worca doctor`, which also tries again.
 
-Chips: Shaper · small runs · beta: on by default
+In its place come two short lists, **This project** and **Everywhere**, with at most 40 lines of 160 characters each. Every
+agent and every chat gets both, so what stands there is always read. You see all of it on one page: a project's **Memory** tab
+and **Settings › Memory**, at every level. Click **Add memory**, or tell the chat "remember that…". An agent that finds a line
+wrong corrects it. The page shows the old text and the reason, and **Change back** brings it back and keeps agents away from it.
+A run's page says how many lines its agents got.
 
-Read it: [Shaper](../shape-it-first.md#small-runs-shapersmallruns)
+**Hindsight** is a new workflow that looks back over a project's finished runs, 10, 20, 50 or 100 of them. It corrects lines
+that are wrong and adds at most three, each for a serious problem that came back in at least three runs. Start it with **Scan
+runs and update memory**, in the chat, or with `worca hindsight`. A project with three finished runs gets a schedule for it: every
+Monday at 09:00. In a week without a finished run nothing starts and nothing is spent. Change or delete that schedule like
+any other.
+
+The workflow **Memory defragment** is gone, and so are its schedules, planned runs, automations and presets. If one of its
+schedules was active or paused, the Schedules page says so once, and the project gets Hindsight's weekly scan. A run that waited for a
+defragment starts at the time the defragment was planned for. A workflow of your own that holds the step is not changed, but it does not
+start until you take the step out, and its schedules are paused with that reason. `--memory-scope` is gone too.
+
+Sharing notes with a team is gone. Put what a team must know into the repository's `AGENTS.md`, where every person and every
+agent reads it. The branch `worca-memory` on GitHub is not touched. When nobody uses it any more, remove it with
+`git push origin --delete worca-memory`.
+
+If you work on Worca itself: a copy of its code in a linked worktree, in a run's folder or in a temp folder now refuses to
+open your real `~/.worca-cc`, and so does a clone of a local folder. It says so in one sentence and ends. Give it a throwaway home
+or start it with `npm start --scratch`. A second ordinary clone from GitHub still opens your real data.
+
+Chips: Memory · Hindsight · Schedules · Chat · Command line
+
+Read it: [Memory](../memory.md) · [Hindsight](../memory.md#hindsight) · [What the first start
+deleted](../memory.md#what-the-first-start-deleted) · [Which copies of Worca may open your
+data](../storage.md#which-copies-of-worca-may-open-your-data)
 
 Pull requests (add each number when it opens):
 
-- Shaper small runs: Beta, on by default
+- A new memory: two short lists, and Hindsight
+
+## The tests of a run go when it is done
+
+**Worca's agents still work test-first, but the workflows that come with Worca no longer leave the new ones
+in your project.**
+
+The workflows that write code have a new last card, **Discard tests**: Default, Lean, Build a plan, the fix runs of Watch
+PR and of the Git automations, and the ones Auto makes. It removes the test files the run created, and only those. Tests
+your project already had stay, a new file stays when in doubt, and a run that changed nothing but tests keeps them all. The
+removed files are saved in the run's folder as `discarded/discarded-tests.patch`, and the card's report has the
+`git apply` command that brings them back. A run that stops or fails before the card still has its tests.
+
+A test you ask for together with other work goes too. To keep it, open the workflow with **Use as template**, delete the
+card, wire the step before it to End and save. Auto leaves the card out when your task asks for a test. To discard tests in
+a workflow of your own, put the card before End. Which files count as tests is a setting on the card. A workflow with the
+card can still be exported as a Claude Code skill: a script can say in its sidecar, under `byHand`, how to do its step
+without Worca.
+
+The update adds the card to workflows that came with Worca or that Auto or the chat made, if nobody changed them since.
+Workflows you built or changed in the editor stay as they are, also when you only picked another model.
+
+A review no longer asks for tests, unless you, the task or the plan did, and it leaves the new ones alone. It runs the
+change instead and tries to break it. An old test that was weakened or deleted without a good reason is still a finding.
+Plans say how to see that the change works, and name tests only when your task is about tests.
+
+A new workflow, **Tests from past runs**, looks back over the finished runs of a project. It adds a test only for a
+serious mistake that keeps coming back or got past the review, three at most. Often it adds none.
+
+Chips: Agents · Workflows · Scripts
+
+Read it: [Tests of a run](../runs.md#tests-of-a-run) · [Tests from past
+runs](../workflows.md#tests-from-past-runs) · [Scripts](../scripts.md)
+
+Pull requests (add each number when it opens):
+
+- The tests of a run go when it is done
+
+## Plugin installs no longer undo each other
+
+**Installing, updating and removing plugins now run one after another, and each changes only its own plugin.**
+
+A second install, a switch turned on or off, or a change made from the command line while a plugin is installing is now kept.
+Removing a plugin no longer deletes the shared download of a plugin that is still being installed from the same repository.
+An install or update whose download or setup never ends now stops after a time limit, says so where it was started, and lets the next one run.
+
+Chips: Marketplace · Plugins
+
+Pull requests (add each number when it opens):
+
+- Plugin installs no longer undo each other
+
+## Worca says when Windows and WSL are mixed
+
+**Worca now says when it runs in WSL and a project sits on the Windows drive, or the other way round, because the project then opens slower.**
+
+The setup assistant shows a Projects row that names the projects, with the fix: move them to a folder on Worca's own side.
+One notice appears at start, and closing it keeps it closed. The terminal prints a `warning:` line at every start, with or
+without the UI. A Windows CLI that cannot start from WSL now says it is the Windows version and to install it inside WSL,
+and the other way round, also when a variable points at a Linux link. Nothing is said when all is on one side, and no file on the other side is opened.
+
+Adding a folder from the other side shows a note before you save; the project is still added. The note clears as soon as the folder changes or the dialog opens again.
+
+When a variable such as `WORCA_CLAUDE_BIN` leads to the other side's CLI, Worca says to correct the variable and restart Worca, with no install commands and no Check again.
+
+WSL is found when Worca runs as a service or with `sudo`, and drives mounted with `virtiofs` count as Windows drives. A project folder that links to a Windows drive counts too, and nothing on the Windows side is opened to find out. A project whose folder is gone is no longer named.
+
+In the setup assistant the Projects row comes right after the CLI rows. A variable that points at a missing file or another program, or names a command that is not on the `PATH`, keeps its own cause and fix instead of being called the Windows version.
+
+Chips: Projects · Setup
+
+Read it: [Windows and WSL](../choose-a-setup.md#windows-and-wsl)
+
+Pull requests (add each number when it opens):
+
+- Worca says when Windows and WSL are mixed
+
+## Worca says why a CLI does not work
+
+**When a CLI cannot start, Worca now says what failed and how to fix it, and a run pauses at once instead of retrying.**
+
+A missing program, a variable that points at a file that is not there, another program, or a file that cannot be run
+each get one sentence for the cause and one for the fix, with the same words in the model list, the terminal, a failed
+run and a failed chat. The sentence names the variable, never its value. An automatic run no longer retries a CLI that
+cannot start; it pauses with the cause and fix, and a fix that needs a restart does not offer Retry.
+
+A configured path is shown as the command name in chat errors and paused runs. An earlier answer is shown at once while a
+new check runs, and opening the Claude dialog checks the sign-in again.
+
+When the model list could not be read as the page opened, the next look asks again instead of showing no state for a
+minute, and after Check again the Claude dialog shows that check's answer.
+
+A run or chat that fails for no known reason now also checks, in the background, whether your `~/.zshrc` or `~/.bashrc`
+replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude Code, and says so. A network wait names
+`ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
+`worca resume` print `worca: warning:` on stderr when a CLI cannot start.
+
+A failed chat reply never starts a proposed run. Each CLI names its own sign-in command, and only Claude Code says
+`/login`. The setup dialog says "installed" when the sign-in is not confirmed, and shows why. The recovery card says
+until when Worca retries by itself. Ctrl+C or SIGTERM during the shell file test leaves no shell and no folder behind.
+An error line shows the name of a secret variable, never its value.
+
+Every CLI waits for the network again and continues by itself; only Claude Code names `ANTHROPIC_BASE_URL`. The start
+notice still shows when the first engine check fails, because the page asks again. A Stop pressed during the address check
+ends the reply as stopped, and the shell file test leaves no temporary folder when Worca quits.
+
+One slow CLI no longer slows the page, and only the CLIs in use are started. Check again tests its own CLI. Nothing is
+checked on a shared install. Claude's own address is not reported as custom. Tests end with Worca, a sandbox start error
+is not blamed on the local CLI, and opening the dialog refreshes the Sign in hints.
+
+A failed script step keeps its own error. An answer about a CLI is checked again after a minute, so an installed CLI
+reads ready without Check again. The detail names no address or path, a missing interpreter on a script's first line is
+named, and a failed chat turn checks the CLI first. The shell file test keeps your shell options and leaves nothing
+running.
+
+A failed run's card now shows the cause and the fix, and offers Retry only when it can help. A network wait on
+`ANTHROPIC_BASE_URL` says to check your VPN and that Worca retries by itself. A paused run, also when Auto could not
+choose a workflow, shows the cause and fix. A failed chat reads one plain sentence, and a shell file finding comes after
+the error.
+
+The Connect dialog, the setup assistant, a notice at start and the Models page now show the same state word, cause and fix
+for a CLI you use. The dialog's Check again runs the server check, stays out of the way when only a restart helps, and
+clears the notice when the CLI works, and the Models page follows it. Models has a **Check Claude Code** item (each CLI's own name) in a group's ⋯ menu,
+and says **Not found** for a missing CLI. A CLI nobody uses is never warned about.
+
+The Connect dialog reads well at 400px, the notice stays closed when you closed it, and no engine answer shows a configured
+path.
+
+Chips: Models · Runs · Chat
+
+Pull requests (add each number when it opens):
+
+- Worca says why a CLI does not work
+
+## Agents no longer fill your code with comments
+
+**Worca's agents no longer add comments to your code unless your task or your project asks for them, and they leave your
+comments alone.**
+
+An agent that writes code now puts the meaning in names and small functions, in tests too. It still writes the
+documentation that your task, your project's written rules, a linter, a doc tool or a licence asks for, and a short doc
+comment on a new public function when the ones beside it have one. Plans no longer ask for comments, and a review names
+all needless ones together, once, as one minor issue, so they never cost another round.
+
+This holds on every engine, for the agents that come with Worca, your own agents that edit code and agents from
+plugins, and in the workflows and agents that you export or install into a project. The chat's scripts and commands and
+the pages of the Design tab follow it too. If one of your agents should comment on purpose, for example to write
+docstrings, give its prompt a section `## Code comments` with your own rule, and Worca adds nothing to it.
+
+As after every update that changes a built-in agent, a saved version of a workflow with such an agent can say "changed
+in the Library", and a workflow test that you stopped halfway asks you to start a new one.
+
+Chips: Agents · Workflows · Chat
+
+Read it: [Agents](../workflows.md#agents)
+
+Pull requests (add each number when it opens):
+
+- Agents no longer fill your code with comments
+
+## Archive and Delete ask before work is lost
+
+**Archive and Delete no longer throw away work that you never applied or committed. They ask first, and name the
+runs.**
+
+Before, archiving an interrupted run deleted its uncommitted changes without a word. Now the question says what would
+go: changes that nobody committed, changes in a Folder project that you didn't apply, or files that are only in the
+run's own folder. In the Runs list, the selection bar archives the runs that lose nothing first, then asks once about
+the runs with uncommitted changes, by name. You can archive, delete or tag more than 500 runs at once. The daily
+clean-up of old runs leaves a run with such work alone.
+
+A script that calls `DELETE /api/runs/<id>` for such a run now gets a 409 with the code `UNAPPLIED_CHANGES`, and
+`lost` names the kinds: `unapplied`, `uncommitted` or both. Add `unapplied=1`, `uncommitted=1` or both to the address
+to go on. `POST /api/runs/bulk` still answers 200 and lists such a run under `skipped`, with the same `lost`.
+
+Archive used to delete a run's local branch also when a person's commits were on it and nowhere else. Now such a
+branch stays when somebody committed on it after the run ended or while it was paused, or when Worca cannot tell whose
+the commits are, as with some interrupted runs and runs from an older Worca. The page says which branch stayed and
+why. A commit that you made while the run worked counts as the run's, so that branch still goes. If you miss a commit,
+**Restore** on the run's page names each deleted branch and the commit it was at, so `git branch <new name> <commit>`
+brings it back for as long as git keeps it.
+
+The patch that **Discard** saves from a checkout is now in `actions/patches/<run id>/` in the Worca folder, and the
+patches of kept work are copied there when the run goes. Before, Archive deleted them with the run. Worca never
+removes them.
+
+When Discard of a checkout cannot save the changes, it leaves the run's checkouts as they were. Before, all changes
+could end up staged, and for a run in several projects the checkouts before the one that failed were already gone.
+
+Chips: Runs · Git
+
+Read it: [Archive](../runs-list.md#archive)
+
+Pull requests (add each number when it opens):
+
+- Archive and Delete ask before work is lost
+
+## A typing error no longer costs you your settings
+
+**When `settings.json` has a mistake in it, Worca says where and leaves the file alone.**
+
+A missing comma used to make the whole file read as empty, and the next save, or only the next start of Worca, wrote a
+new file over it: keys, models and limits were gone. Now nothing is written over a file that is there but cannot be
+read. The change is refused with the name of the file, and with the line when it is known. The start of Worca, the
+`worca` commands and the Settings page say so too. Correct the file and go on, without a restart. The same holds for
+the other JSON files that keep what you set, such as the list of installed plugins and a plugin's keys.
+
+The network sidecar keeps its proxy and its saved login when its settings file is damaged. If it starts with a damaged
+file, it uses the proxy from `.env`, or refuses every connection and says why. Before, it forgot the proxy set in
+Worca, and with none in `.env` it connected past the proxy.
+
+Chips: Settings · Network
+
+Read it: [A JSON file with a typing error](../storage.md#a-json-file-with-a-typing-error)
+
+Pull requests (add each number when it opens):
+
+- A typing error no longer costs you your settings
+
+## Sandbox links are checked, and a git remote's login stays on the server
+
+**A symbolic link can no longer bring agent settings or git hooks out of a sandbox unseen, and a login in a git
+remote's address no longer reaches the pull request dialogs and the team pages.**
+
+A step in a sandbox could turn `.mcp.json`, `package.json` or `.cursor` into a link, or change a file that the
+project's own hooks folder links to, and the check of what may come home did not notice. The check also missed a file
+whose name has a special letter that a Mac's disk takes for a plain one, such as `ſ` for `s`, and a `.gitattributes`
+that makes git write another text than the one checked. Now such a change stops the run, names the file, and nothing
+of that step is applied. A link that a project already has keeps working, and so do links to pages and code.
+
+A remote such as `https://<token>@host/shop.git` reached the browser with its token, in the pull request dialogs and
+in the error texts of team metrics and team policy. It no longer does. `GET /api/pr/remotes` has no
+`fetchUrl` and `pushUrl` any more.
+
+Chips: Sandboxes · Security
+
+Read it: [E2B](../e2b.md)
+
+Pull requests (add each number when it opens):
+
+- Sandbox links are checked, and a git remote's login stays on the server
+
+## Your own Cursor and Antigravity files stay
+
+**A step never deletes your project's own MCP file, and what an agent writes there is committed.**
+
+When a project has its own `.agents/mcp_config.json`, a step on Antigravity that needs MCP servers is refused. The
+refused step then deleted that file from the run's checkout, and the deletion could reach the branch. The file stays
+now. A `.cursor/cli.json`, `.cursor/mcp.json` or `.agents/mcp_config.json` that a merge brings in during a step stays
+too.
+
+**Apply to branch** also commits such a file when an agent wrote it, as the end of a run does. When git may not read a
+new file in a run's checkout, Worca keeps the checkout and says how to get past it. A folder that git may not open is
+no longer deleted later without a question.
+
+Where agents run as another user, a step on Cursor or Antigravity stops when the repository's `.git/info/exclude` is a
+link out of its git folder. The message names the lines to add to that file yourself.
+
+Chips: Cursor · Antigravity · Runs
+
+Read it: [Run results](../actions.md)
+
+Pull requests (add each number when it opens):
+
+- Your own Cursor and Antigravity files stay
+
+## A slow git is not a wrong answer
+
+**When git does not answer in time, Worca says so. It no longer takes silence for a "no".**
+
+A git that was only slow made Worca say that a branch did not exist, that a project was up to date, or that a run had
+committed no work, and Watch PR could end for good. Now the branch shows **Status unknown**, nothing is moved, a
+scheduled run tries again, and the message says that git did not answer. A slow disk no longer makes a project look
+like one without git, and a run that cannot tell which skills belong to the project adds none and says so.
+
+A worktree whose disk is not connected is no longer dropped from git's list. Check out then says which folder has the
+branch and what to do. A worktree folder that you deleted by hand still frees its branch.
+
+When you stop a run in its first moments, Worca changes nothing more in the project's folder. Before, a Stop that came
+while Worca asked git about the folder could stage and commit everything in it, or set another author in its git config.
+The base branch no longer moves either once you have pressed Stop.
+
+When another git is at work in a run's checkout, **Update branch** and **Check out** name its lock file and say what to do.
+In a workspace run's list of pull requests, a repository whose git did not answer no longer reads "Branch no longer
+exists".
+
+Errors show the line that says why. Before, a failed team sync in the terminal, a failed clone and a chat channel that
+crashed showed only the first or the last line, such as `To https://…` or `Node.js v…`.
+
+Chips: Git · Runs
+
+Read it: [Sync before a run](../sync-before-run.md) · [Run results](../actions.md)
+
+Pull requests (add each number when it opens):
+
+- A slow git is not a wrong answer
+
+## What you typed stays on the page
+
+**Late answers and closed dialogs no longer take your text, and "Discard changes?" comes only when there is something
+to lose.**
+
+Save or delete one agent, open another and start typing: the answer to the first one used to wipe the second. This is
+fixed for agents, scripts and their test cases, workflow test examples, team policy and MCP servers, and
+for a provider's key on the Models page.
+
+When you went from one script to another and pressed Save before the second one had loaded, the first one's program
+was written over the second one. Save, Delete and Publish now act on the script or team policy that you
+see. An agent, workflow, script or team policy that you open again while its Save is still running shows
+what you saved. Before, it could show the old text, and in a script the next Save wrote that back. In Workflows, the
+workflow that you opened last stays on the canvas.
+
+When you change something in a plugin's Settings while its Save is still running, the dialog stays open and says so.
+
+Several dialogs asked "Discard changes?" though you had changed nothing: Create PR, a workflow's export, Add project,
+a model's dialog and the schedule dialogs. Others closed without a question and dropped what you had typed or picked,
+such as Save version, Test a version, an address that Add marketplace had refused and a PR description you had asked
+for. Both are fixed.
+
+Chips: Agents · Scripts · Workflows
+
+Pull requests (add each number when it opens):
+
+- What you typed stays on the page
+
+## Links end at their card, and one clock on every page
+
+**A link into Settings or Models ends at its card, also when the rest of the page loads later.**
+
+A link from search, a hint or the side menu used to stop above or below its card when something else on the page
+loaded after it. Now the page holds the place until you scroll, click or press a key. A link that is still loading no
+longer takes you away from another field that you went on to.
+
+Times of day are written with 12 or 24 hours, as your browser's language does, also in Runs, on the page of a run
+group and in the Sessions tab. A time to come on another day names its weekday, and from a week away its date. The run
+page names the day on which a usage limit reset, when that was not today. A finished group shows when its last run
+ended. Schedules, Away mode and logs keep 24 hours.
+
+A run group that waits for a usage limit says that it resumes by itself only when a resume is planned. Before, it said
+so whenever the reset time was known, also with **Resume runs automatically when a usage limit resets** turned off, as
+it is by default.
+
+From $1,000 up, a cost and its limit have their comma in the terminal and in the reason of a pause too:
+`$2,150.40 of $2,000.00`.
+
+The picked value in the tag picker has its ring again. With "Increase contrast" on macOS, a picked checkbox, radio
+button and tag keep their strong fill and are no longer pale blue. When the system forces its own colours on the page,
+a half-checked box, a ticked box that you cannot change and the tick in a menu can be seen.
+
+Chips: Settings · Models · Runs
+
+Pull requests (add each number when it opens):
+
+- Links end at their card, and one clock on every page
+
+## New run starts what you asked for
+
+**New run starts from the branch that a chat card or a preset asks for, also when the list of branches loads slowly.**
+
+When the branches came late, or you pressed Start before they were there, the run could start from the current branch
+instead. Now the branch that was asked for shows at once and stays until you pick another one or change the project.
+When the project's list does not have it, it reads "(not found)".
+
+After you picked another workflow or project, the agent rows of the one before stay on screen until the new one has
+loaded. A change to a row, Reset or **Save as workflow defaults** in that moment was written to the new one. It now
+goes to the workflow and the project that the rows belong to. While a preset is on, such a change is not taken.
+
+Picking a preset on a workspace always ended with "Could not check the preset". It is now checked against the projects
+of the workspace, and what does not fit there is said before you start.
+
+Chips: New run · Presets
+
+Read it: [Run presets](../run-presets.md)
+
+Pull requests (add each number when it opens):
+
+- New run starts what you asked for
+
+## Smaller fixes in the terminal, plugins and the server
+
+**The terminal names a pause as the app does, and removed feature switches in your settings no longer bring a
+warning.**
+
+`worca runs`, `worca runs <id>` and `worca schedule log` now say `usage limit`, `cost limit`, `total budget`,
+`team cap`, `team total`, `restart` or `confirm model`. Before, they showed the code of the reason, such as
+`cost pipeline`. `worca runs --json` still has the codes.
+
+A removed feature switch that is still in your settings brings no warning in the terminal any more.
+`worca flags reset <key>` clears a stored one, also a misspelt one. `worca flags on` right after an upgrade no longer
+forgets your Keep awake choice or turns your automation rules off.
+
+`worca container` and `worca readiness` take `--option=value` as well as `--option value`. A value for a switch, such
+as `up --hardened=true`, is refused. Before, it started the plain box. When another project has the folder's name,
+`worca add` says how to give another one.
+
+`worca --project <folder> "…"` with a folder that is not there is refused at once. Before, the run started, paused and
+offered a resume that could not work. `worca proxy status` without a proxy says that none is in use. When Worca's list of
+plugins or marketplaces, or the settings of `worca container`, are damaged, every command names the file. Before,
+`worca plugin update` said that the plugin was not installed, and `worca container build` built for the plain box.
+
+The Azure Boards plugin is 0.3.0: nested lists, tables and code blocks of a work item stay whole. Update it on the
+Marketplace page. On macOS and Linux, updating a plugin in the terminal while the server does the same no longer makes
+one of the two fail.
+
+On macOS and Windows, Worca now recognises a folder in more places when you typed its path in other upper or lower
+case letters. For example, an MCP server for Antigravity that you approved on the page counts in the terminal too. On
+macOS the same goes for accents.
+
+On Node 26, closing the page while a session trace was still opening could stop the Worca server with every run in it.
+It no longer does.
+
+One file or folder that git cannot add in a sandbox no longer costs the whole step: the rest comes back, and the run log
+names it. The log also names a separate git repository that an agent made in a subfolder, because its files do not come
+back. A run continues in a new sandbox after a folder became a file or a link, and a deleted file stays deleted there.
+
+A change that kept a file's length, in the same second in which git had looked at the file, could be missing from a diff,
+and a resumed run could overlook it. Both see it now. In Design, the page no longer ends a pixel short for a moment when
+the stage zooms in.
+
+Chips: CLI · Plugins · Server · Sandboxes
+
+Read it: [Command line](../cli.md) · [Feature flags](../feature-flags.md) · [E2B](../e2b.md)
+
+Pull requests (add each number when it opens):
+
+- Smaller fixes in the terminal, plugins and the server
+
+## Safer sandboxes, one NO_PROXY and one mock switch
+
+**A sandbox no longer gets your passwords, and NO_PROXY and `WORCA_MOCK` mean the same thing everywhere.**
+
+A variable whose name ends in `_PASSWORD`, `_PASSWD`, `_PASS` or `_CREDENTIAL(S)` now stays out of an E2B or
+Local sandbox, as `_TOKEN`, `_SECRET` and `_KEY` already did. A relayed model whose settings hold one is refused.
+
+A Local sandbox (Docker) now refuses every reserved address too: documentation ranges, Teredo, site-local, and IPv6
+addresses that carry an IPv4 one (NAT64, 6to4, IPv4-compatible), so a name that resolves to the metadata service or
+this machine in IPv6 form is refused. The web fetch in Chat refuses the same addresses it did before.
+
+`no_proxy` and `NO_PROXY` both count, and `example.com` covers `api.example.com`, for the local proxy and E2B as it
+already did for Worca's own requests. Setup's proxy check and the system proxy read both spellings too, and
+`*.example.com` keeps `example.com` itself off the proxy.
+
+The credential broker reads IPv6 upstreams by the same rule as IPv4: `http://[fd00::1]` counts as a private host
+(plain http is fine), and a public IPv6 or NAT64 address must use https. A link-local IPv6 address must use https too,
+and `100.64.0.0/10` and `198.18.0.0/15` count as private.
+
+`WORCA_MOCK` is off for empty, `0`, `false`, `no` and `off`, and on for any other value, in the server, the
+runs, the CLI and the metrics. Before, `WORCA_MOCK=off` mocked every run while the page showed them as real.
+
+Chips: Sandboxes · Network
+
+Pull requests (add each number when it opens):
+
+- Safer sandboxes, one NO_PROXY and one mock switch
+
+## Engine failures read the same on every engine
+
+**An empty account pauses a run, a busy server retries, and a lost chat session starts fresh, whichever engine runs.**
+
+An `insufficient_quota` answer, or OpenAI's "You exceeded your current quota" without that code, now pauses the run on
+every engine (Claude Code, Codex, Copilot, Cursor, Gemini and Qwen Code read it as a rate limit and kept retrying). A
+500, 502, 503 or 504 answer and a timeout are network failures that retry on every engine, as they did on Codex and
+Gemini. A per-minute quota answered with 429 is a rate limit that retries on Goose and OpenCode too, not a spent quota.
+A chat whose saved session is gone starts a new session whatever case the engine writes "No conversation found" in.
+
+Chips: Engines · Runs
+
+Pull requests (add each number when it opens):
+
+- Engine failures read the same on every engine
+
+## Secrets stay masked, and a planted link is not followed
+
+**A chat can no longer save `***` over your password, and a link planted among a finished run's files is not followed.**
+
+Chat sees stored text with its credentials masked. When it saved that text back (an action, a script, an MCP
+server, a schedule), the mask could replace the credential. A value sent back unchanged now keeps what is stored. In a
+script and an MCP server each mask carries a short tag (`***#1f3a9c20`), so every credential goes back where Chat
+put its line, also when Chat moves, renames or splits things, and two lines that look the same never swap their logins.
+A mask Worca cannot match to what is stored is refused, and Chat says why. So is a mask in a copy: a workflow, an agent
+or a script built from text Chat only saw masked. A long text is masked before it is cut, so a cut never leaves half a
+credential readable.
+
+A card in Chat that changes a project's actions, its environment spec or a saved script is refused when someone edited
+the same thing after the card was made. Ask Chat again for a new card.
+
+An engine's error text is masked wherever a chat or a chat platform shows it. A server error (500) in the page no
+longer shows a login, and most of them no longer name a local path. Usernames that are tokens (`https://TOKEN@host`),
+`nats://` logins and short JWTs are masked too. So is a credential in a run's name, a branch name or a question, and
+ordinary words there stay as they are.
+
+The login of an npm registry (`//registry/:_authToken=…`) is masked too, in chat and in the errors of git and npm. The
+server's log names a damaged entry of `models` in `settings.json` by its place in the list. Before, it wrote the whole entry,
+with the key in it.
+
+On a shared server an agent could put a link or a pipe where Worca keeps a run's files, and Worca would copy another
+file's text or wait forever. Worca now opens a finished run's files, the run's record and a workspace scan's results
+without following a link. A link among a run's kept files stays a link. There, a project's `CLAUDE.md` can no longer
+import a file from outside the project, and approving a project's MCP server or installing Worca's agents and skill into
+a project no longer writes through a link that leaves its folder. When a project's own `.claude` is a link, the end of a
+run removes only the files Worca put behind it. A `.claude` that a branch commits as a link into your own project folder
+gets no skills from Worca, and the run says so.
+
+Saving an agent now replaces its file in one step, so a reader never sees half of it. If you linked an agent file to a
+copy elsewhere, saving in Worca puts a plain file in the link's place.
+
+Chips: Chat · Hosted · Agents
+
+Pull requests (add each number when it opens):
+
+- Secrets stay masked, and a planted link is not followed
+
+## A chat at the checkout limit frees an idle one safely
+
+**At 15 checkouts, opening one frees an idle checkout of another chat, and only when nothing would be lost.**
+
+The oldest checkout of another chat that has been idle for an hour is freed, but only when it has no changes, no commits of its own, no initialised submodule, nested repository or lock, and no open terminal. When none can be freed, the error names the chats that hold them and says to remove one in that chat's Worktrees list.
+
+Chips: Chat
+
+Pull requests (add each number when it opens):
+
+- Chat: free an idle checkout safely at the checkout limit (#2060)
+
+## Thinking rows show their formatting
+
+**An opened Thinking row in Logs now shows the model's formatting: bold titles, code and lists.**
+
+Gemini (Antigravity) and other models write their thinking in markdown. The row used to show the raw `**` and
+backticks. The collapsed row's one-line preview, and the CLI's `Thinking:` line, show the text without the markers.
+Search and copy still use the original text.
+
+Chips: Logs
+
+Pull requests (add each number when it opens):
+
+- Thinking rows show their formatting
+
+## A new setup guide
+
+**The setup guide is new. Each step asks one thing, and Finish takes you to Chat.**
+
+Setup is now a short guide: Welcome, Network, Harness, Models, Roles, Preferences and Review. Welcome shows what Worca
+found on this machine and what needs a look. Each item has a command to copy and **Check again**. Network shows only
+when it needs an answer.
+
+Harness is where you pick your coding tools. One card says where runs start. Tools that are not ready show how to fix
+them. Antigravity is there in place of Gemini CLI.
+
+Models lists your providers, one row each. Add GitHub Copilot, an OpenAI-compatible server or an Anthropic-compatible
+gateway. Then tick the models you want, or search for them. Nothing is added until you tick it.
+
+Roles has three choices. Keep Worca's picks. Use one model for everything. Or choose a model and an effort for each job.
+Worca tests your models when you apply. Ready shows which ones answered, with **Try again** and **Pick another**. You can
+set up Pictures there too.
+
+The machine check (`GET /api/setup/detect`) gains a `gh` row, the Claude Code sign-in facts, each engine's `cause`,
+`timedOut` on a check that ran out of time, and the `platform`.
+
+Chips: Setup · Models
+
+Pull requests (add each number when it opens):
+
+- A new setup guide
+
+## Git event automations are out of Labs
+
+**Git event automations are now always on.**
+
+A project's and a workspace's Automations tab and Settings › Automations are there at the Advanced level, and the
+webhooks answer to a signed delivery with no switch to flip. If you had them off, nothing changes by itself: your rules
+and Auto-handle switches stay stored and show as off, nothing polls GitHub or Azure DevOps, and open items are settled
+as skipped. Turn a rule on in the Automations tab when you want it.
+
+Chips: Automations · Labs
+
+Read it: [Git event automations](../git-automations.md)
+
+Pull requests (add each number when it opens):
+
+- Git event automations are out of Labs
+
+## Tool tabs in workspace chats
+
+**The assistant can now open Files, Browser and Terminal tabs in a chat pinned to a workspace.**
+
+`open_tab` takes a `projectKey`, a member project of the workspace. A Files or Terminal tab then opens in that member's
+folder, and `screenshot_tab` and `read_tab` work on its Browser tabs. A call with no member is refused with the list of
+members, and so is a project outside the workspace. The panel's own icons in a workspace chat stay as they were.
+
+Chips: Chat · Tools
+
+Pull requests (add each number when it opens):
+
+- Tool tabs in workspace chats
+
+## The tool panel lines up with the page
+
+**The tool panel beside a page now draws its lines on the same rows as the page.**
+
+The panel's tab strip is as tall as the top bar, so its line meets the top bar's line on every page, in the narrow
+full-screen sheet too. The **+**, **Maximize** and **Hide** buttons sit on the tabs' middle. Beside a chat, the first
+bar of each tool (Terminal, Browser, Files, Design) is as tall as the chat's header, so the second line continues
+across as well.
+
+Chips: Chat · Tools
+
+Pull requests (add each number when it opens):
+
+- The tool panel lines up with the page
+
+## More actions joins the tab row
+
+**More actions** is now a ⋯ button at the right end of the Chat home's tab row, and the cards no longer jump when you switch tabs. Build gets a **Write a script** card.
+
+## Your designs open on the Chat home
+
+**Your designs now open under the Design tab's cards, and the separate design start page is gone.**
+
+On the Chat home's Design tab, **Your designs** opens your newest ten designs as tiles under the cards. The heading,
+the composer and the tabs stay where they are. **More designs** under the tiles adds ten more, and a second click on
+**Your designs** closes the list. Worca remembers open or closed in this browser.
+
+With more than ten designs, **Search designs** sits at the right end of the tab's foot. With none yet, the list tells
+you to pick a format above. On the Design tab, the **More actions** button is hidden and **Your designs** sits under the cards.
+
+Pick a format card and the gear for the design's Lead and Builders models, Build fast and Pictures sits in the
+composer's bottom row, beside the model button. A plain chat never shows it.
+
+Every way that led to the old page now lands on the Chat home's Design tab: the chats list's **New design**, a
+design chat's **All designs**, and `#design`. All designs and `#design` open the list too.
+
+A tab with fewer than five cards, such as Build or Review, now shows them in the middle of the row.
+
+Chips: Design · Chat
+
+Read it: [Design](../design.md), [Chat home](../chat-home.md#the-feature-tabs)
+
+Pull requests (add each number when it opens):
+
+- Your designs open on the Chat home
+
+## The old Shaper is gone
+
+**The old Shaper is gone. Work it had open was closed at upgrade; a notice lists it.**
+
+Read it: [Shaper](../workflows.md#shaper)
+
+Pull requests (add each number when it opens):
+
+- Shaper Rebuild M5: the old Shaper removed
+
+## Beside a chat, every run has its own group
+
+**A large task's planning run and each run that builds a plan now have their own group beside the chat. A written plan reads Done.**
+
+Before, a task that was planned first showed as one group: when the first build run started, the planning run's card turned into the build run's. Now the planning run keeps its group and its card, and each build run gets a new one above it when it starts. The Plans card sits in the planning run's group and says how far each plan is as a plan: a plan is done once it is written. How far its build is, the build run's own card says. A run that changed no code, as a run that only writes plans, reads Done and no longer offers Create PR.
+
+Chips: Chat · Runs
+
+Read it: [Chat › Widgets beside the chat](../chat.md#widgets-beside-the-chat)
+
+Pull requests (add each number when it opens):
+
+- Chat flow: one group per run beside the chat; a written plan reads Done
+
+## A chat's runs open on the Runs page
+
+**View run now opens the run's own page on the Runs page. A chat's widgets and its replies to runs are on for everyone.**
+
+View run on a chat's run card, a run link in a chat, a widget's run row and a run under a chat in the Runs list all open the run's page, with its tabs. The run panel beside the chat is gone. An old link to a run in a chat (`#chat/…/run/…`) opens the run's page too, or the chat when the run is gone. A side column that covers the page steps aside for it. The tool panel keeps Terminal, Browser and Files (and Design in a design chat); it has no Run tab any more.
+
+Both of the chat's Labs switches are gone. A chat's widgets show beside the conversation, and the chat replies on its own when a run it started asks a question or ends. Turn the replies off with Settings › Chat › Reply when a run asks or ends.
+
+Chips: Chat · Runs · Tool panel · out of Labs
+
+Read it: [Chat › Following a run from the chat](../chat.md#following-a-run-from-the-chat)
+
+Pull requests (add each number when it opens):
+
+- Chat flow: a run opens on the Runs page; widgets and run replies leave Labs
 
 ## Chat runs: source branch gets four options
 
@@ -57,25 +766,27 @@ Pull requests (add each number when it opens):
 
 **A run's page now shows its progress as one line with a stop for each step of its workflow.**
 
-The line sits in the Progress card that now leads the Overview, on a live run and a finished one, and in the Chat run panel too. A bubble sits on the step the run is on. A step that fans out shows its tasks as cells in the bubble, a step that runs again shows its round, and when a review sends work back an arrow draws the way back while the review waits under the line. A finished run fills the line, green once its pull request is open and violet once it is merged. Point at a step to read its name and state; a screen reader reads the steps as a list.
+The line sits in the Progress card that now leads the Overview, on a live run and a finished one. A bubble sits on the step the run is on. A step that fans out shows its tasks as cells in the bubble, a step that runs again shows its round, and when a review sends work back an arrow draws the way back while the review waits under the line. A finished run fills the line, green once its pull request is open and violet once it is merged. Point at a step to read its name and state; a screen reader reads the steps as a list.
 
 The state line under the run's title now names the step where it named the stage: "Paused · Implementation", not "Paused · Build" (on every tab but the Overview). The Runs list, the chat run card and the group page keep the four-stage bar. A run saved before workflows had steps, and an Auto run while it chooses its workflow, keep the old progress bar on their page too.
 
-The Progress card says where the run is in a large headline, with its time and cost as large numbers beside it (and, once the run is done, how many files it changed, a link to its Diff). Agent time is the time's tooltip. The time, cost and changes tiles are gone, and the rest of the card follows in one column, the live workflow last. The reason a run waits or stopped ("cost limit") is said in the state line under the title, on every tab but the Overview.
+The Progress card says where the run is in a large headline, with its time and cost as large numbers beside it (and, once the run is done, how many files it changed, a link to its Diff). Agent time is the time's tooltip. The time, cost and changes tiles are gone, and the rest of the card follows in one column. The reason a run waits or stopped ("cost limit") is said in the state line under the title, on every tab but the Overview.
 
 A saved run's Agents tab now names the model each step ran, as the live one does.
 
-The Progress card now ends with **the row that needs you**: the one thing the run needs from you, most urgent first, with the button that does it. A waiting question is summed up there (its card stays above the tabs), and so are kept work (Discard, Apply to branch), a cost or team-cap pause (Continue without cap, Continue past team cap), an error pause, the usage limit (Resume at), a failure, a stop, a pull request's conflicts (Fix conflicts), failing checks and a fix run (the Watch switch, at every level), a watch that stopped (Ask for changes, which posts to the run's chat and opens it), the files a sandbox changed, Away mode's answers, the run's warnings and the files outside the checkout. Each of those banners and notices is gone from the run page, its head buttons and the Chat run panel, which now looks like the page.
+The Progress card now ends with **the row that needs you**: the one thing the run needs from you, most urgent first, with the button that does it. A waiting question is summed up there (its card stays above the tabs), and so are kept work (Discard, Apply to branch), a cost or team-cap pause (Continue without cap, Continue past team cap), an error pause, the usage limit (Resume at), a failure, a stop, a pull request's conflicts (Fix conflicts), failing checks and a fix run (the Watch switch, at every level), a watch that stopped (Ask for changes, which posts to the run's chat and opens it), the files a sandbox changed, Away mode's answers, the run's warnings and the files outside the checkout. Each of those banners and notices is gone from the run page and its head buttons.
 
 Under the Progress card, **Now** says what runs: the step, the model it runs on and its time, said once, or one row per task or step running side by side, each with its own time counting up, every second; a paused run says where it waits and a failed or stopped one where it stopped. A row opens the Workflow tab. Once the run has finished its work, **Result** takes its place: the review's verdict ("No blocking issues flagged", or how many things to check), the tasks done, the files changed with their lines added and removed, and the artifacts, each a way into its tab. Beside it, **Where the work is** draws the route in larger stops: every stop shows, the branch says where the agents are, a parked run's branch where they pick up, the pull request is its link with "Open" and GitHub's verdict (or "conflicts with dev"), and before a pull request opens its stop says what the run's pull request policy does ("Not opened by this run · Worca default", "Opens when the changes are done · Project setting", then the outcome), so the Pull request row is gone. The branch's own buttons end the route's current row. The status block above them is gone too: the headline says the state once.
 
-The run's facts are now the **Details** strip: Labels, Cost tags, Group ("None" and Add), Sandbox (where the agents run, which used to be a line under the status), Rerun and, on a finished run at Expert, its Worktree. The findings, the Perspective checklists, the skills and a Shaper run's facts and agents follow the strip, each in a card of its own, and the run's live workflow stays last.
+The run's facts are now the **Details** strip: Labels, Cost tags, Group ("None" and Add), Sandbox (where the agents run, which used to be a line under the status), Rerun and, on a finished run at Expert, its Worktree. The findings, the Perspective checklists and the skills follow the strip, each in a card of its own.
 
-The header row now reads the tools first: **Terminal**, **Browser** and **Files** as one joined group, then Run after, the run's Pause or Resume and Stop, then ⋯. Run after is there on every run, a shaped one too, and never in ⋯. Resume is the one primary button wherever it shows, and Stop is a plain button with a red mark. On a narrow run page (under 760px of the page itself, which beside the Runs list can be a 1280px window) the tools leave the row and ⋯ lists them. ⋯ now reads Save as preset and Rerun first, then Away mode, then Report this run and Archive. A waiting question is answered on its card above the tabs: the bar has no Answer, in the Chat run panel too. The line under the title now names the project and when the run started, with the person who started it and the Folder or No project chip; on the Overview it reads just the state, the project and the time, and the other tabs add the step and the reason. The Details strip has no Project cell any more.
+The header row now reads the tools first: **Terminal**, **Browser** and **Files** as one joined group, then Run after, the run's Pause or Resume and Stop, then ⋯. Run after is there on every run, and never in ⋯. Resume is the one primary button wherever it shows, and Stop is a plain button with a red mark. On a narrow run page (under 760px of the page itself, which beside the Runs list can be a 1280px window) the tools leave the row and ⋯ lists them. ⋯ now reads Save as preset and Rerun first, then Away mode, then Report this run and Archive. A waiting question is answered on its card above the tabs: the bar has no Answer. The line under the title now names the project and when the run started, with the person who started it and the Folder or No project chip; on the Overview it reads just the state, the project and the time, and the other tabs add the step and the reason. The Details strip has no Project cell any more.
 
-A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. In the Chat run panel they are a row of their own under the line that says the state. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
+A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
 
-The fogged picture of the workflow is now the **Live workflow** card at the end of the Overview (**Workflow** once the run ended), on a finished run's page too. It shows the run's whole graph, crisp, with its status beside the title ("Implementation is running · step 3 of 4"). Its switch shows or hides it, and your choice is remembered for every run; until you use it, the card is open while a run works, asks for you or failed, and closed while it is paused or finished. On a run page under 760px wide, while the run goes, it shows only the running step, with the steps before and after it under it. The Chat run panel shows the card at every width. **Open the workflow** and **Whole pipeline** open the Workflow tab. A new browser check, `npm run verify:run-page`, now opens a run on the full page and in the Chat run panel at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs, the Overview's cards and this card on each.
+The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is.
+
+While a live run's questions wait, the Q&A tab counts them in amber.
 
 Chips: Runs
 
@@ -90,29 +801,43 @@ Pull requests (add each number when it opens):
 - Run page restyle 08 of 13: Now, Result, Where the work is, and the Details strip
 - Run page restyle 09 of 13: the header row
 - Run page restyle 10 of 13: the finished run's buttons in the header
-- Run page restyle 12 of 13: the Live workflow card, and the proof of the whole page
-
-## A run's memory changes, in their own tab
-
-**A run that changed Worca's memory now has a Memory tab, with a count, after Artifacts.**
-
-The tab shows as soon as a live run stores its first note, and stays on the finished run. It holds one card, "Memory changes", with a row for each note the run wrote, removed or left waiting for approval (a run in a sandbox), per step, with the agent that wrote it, in two columns on a wide page. A row opens the note in its Memory view (the row of a removed note or of a failed write opens nothing). A write the store refused, or one that failed, is listed too, its "refused" or "failed" in red with the reason on hover, but alone it makes no tab. The tab is at Advanced; the Memory changes block it replaces sat under the saved run's Overview card at Expert.
-
-While a live run's questions wait, the Q&A tab counts them in amber. In a narrow Chat run panel the tab counts now stay: only the tab icons hide.
-
-Chips: Runs · Memory
-
-Read it: [Runs › A run's record](../runs.md#a-runs-record), [Memory › What runs write](../memory.md#what-runs-write)
-
-Pull requests (add each number when it opens):
-
-- Run page restyle 11 of 13: the Memory tab
+- Run page restyle 12 of 13: the proof of the whole page
 
 ## Workspace scans run on any engine
 
 **A Workspace scan can carry an engine, and its models are checked against that engine.**
 
 The engine is stored in the scan pick, so automatic re-scans reuse it. A non-Claude engine falls back to its own Workspace scan setting, then the Everyday tasks role, then Worca's default, and asks when none exists.
+
+## Ticket attachments reach the run
+
+**A run started from an issue now has the issue's files.**
+
+A run started from a Jira issue gets the issue's attachments in its files before the first agent starts: every type, up to 20 files, 25 MB each and 100 MB in all. A file over a limit, or one that cannot be downloaded, is skipped and named in the run log and in an "Attachments not copied: …" note at the end of the task.
+
+For plugin authors: list `getTask`'s `attachments` and answer `capabilities().attachments: true`; there is no plugin API bump, and jira-source 0.3.0 does both.
+
+Chips: Jira attachments · every type · 20 files · 25 MB each · 100 MB in all · skipped files named
+
+Read it: [Plugins](../plugins.md)
+
+Pull requests (add each number when it opens):
+
+- A task source's attachments reach the run
+
+## A longer time limit for a slow task source
+
+**A task source can ask for up to 2 minutes per operation.**
+
+A source whose sign-in renewal takes longer than 30 s, such as a headless SSO browser run, can set `timeoutMs` in its `worca-cc-plugin.json`. The New run source panel waits that long, and Requirements import and export and the Ticket updates project list use it when it is longer than their 60 s. Chat's task lookups keep 20 s, and a hosted Worca behind Cloudflare still ends a request at 100 s.
+
+Chips: timeoutMs · 5 to 120 s · no plugin API change
+
+Read it: [Plugins](../plugins.md#tasks-from-your-tracker)
+
+Pull requests (add each number when it opens):
+
+- Plugins: a task source can ask for a longer op time limit
 
 ## Sign in saves your GHE.com host first
 
@@ -134,15 +859,18 @@ Pull requests (add each number when it opens):
 
 **The first-run Setup assistant now signs in to GitHub Copilot on a GHE.com tenant, not only on github.com.**
 
-On **Model access**, the Copilot plan has a fourth choice, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. **Next** waits for a host that is a bare `<tenant>.ghe.com`. **Sign in with GitHub** first saves the plan and the host, the way Models › Providers does, then asks your tenant for the code, so the wait line and the **Open** link name `acme.ghe.com` instead of github.com. The save stays if you close the dialog. Change the plan or the host while a code is on screen and the code is dropped, so a sign-in never lands on an answer the screen no longer shows. When you are already signed in and the plan or host would move the account to another GitHub host, the dialog asks first: **Switch and sign in** signs you out and starts the sign-in on the new host, and **Cancel** puts the old plan and host back. Individual, Business and Enterprise never ask, because all three use github.com. **Apply** carries the host too, and setup's `access.copilot.enterpriseHost` is checked like Models › Providers. With the credential broker on, the Copilot sign-in stays on the broker's key page and the dialog shows no plan or host; the key page signs in on your tenant only when the broker's Copilot slot points at it (`exchangeUrl` and `deviceBaseUrl`), and otherwise uses github.com.
+On **Model access**, the Copilot plan has a fourth choice, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. **Next** waits for a host that is a bare `<tenant>.ghe.com`. **Sign in with GitHub** first saves the plan and the host, the way Models › Providers does, then asks your tenant for the code, so the wait line and the **Open** link name `acme.ghe.com` instead of github.com. The save stays if you close the dialog. Change the plan or the host while a code is on screen and the code is dropped, so a sign-in never lands on an answer the screen no longer shows. When you are already signed in and the plan or host would move the account to another GitHub host, the dialog asks first: **Switch and sign in** signs you out and starts the sign-in on the new host, and **Cancel** puts the old plan and host back. Individual, Business and Enterprise never ask, because all three use github.com. **Apply** never signs you out: setup's `access.copilot.enterpriseHost` is checked like Models › Providers, and a change that would move a stored sign-in to another GitHub host is refused.
+
+The sign-out question, here and under Models › Providers, asks again when another account or host is signed in by the time you answer. Worca itself now refuses to sign out any account but the one named, and an Ask Worca provider card applies only if the sign-in is still the one it warned about. With the credential broker on, the Copilot sign-in stays on the broker's key page and the dialog shows no plan or host; the key page signs in on your tenant only when the broker's Copilot slot points at it (`exchangeUrl` and `deviceBaseUrl`), and otherwise uses github.com.
 
 Chips: Setup assistant · GHE.com tenant plan · host field · saved before the code · asks before a host move
 
-Read it: [Setup assistant](../setup-assistant.md)
+Read it: [Setup assistant](../setup-assistant.md#copilot-on-a-ghecom-tenant)
 
 Pull requests (add each number when it opens):
 
 - Setup assistant: GitHub Copilot sign-in on a GHE.com tenant
+- Setup assistant: GHE.com tenant option for GitHub Copilot
 
 ## Chat moments
 
@@ -159,24 +887,6 @@ Read it: [Chat basics](../chat-basics.md#move-through-a-long-chat)
 Pull requests (add each number when it opens):
 
 - Chat moments (#1736)
-
-## A run's agents write memory themselves
-
-**A run's agents now write memory themselves: no approval.**
-
-After each step of a run on this machine, the notes its agents added, changed or emptied go straight into memory, stamped with the run. The run's log names each one. With team memory on, a project note is shared and an emptied shared note leaves the team, with no click. The secret check still stops a push.
-
-A run in a sandbox (Docker or E2B) still proposes its notes. They wait under **Waiting for approval** on the Memory page, with the proposals older runs left, and you approve or reject each one as before.
-
-History keeps the last 20 snapshots of each scope, and each step of a run that changes a note takes one first. **Restore** puts the whole scope back as it was at a snapshot, so it also removes the notes written since. A full scope refuses new notes until a defragment, and a repeating schedule can run the defragment with no one there.
-
-Chips: Memory · Runs · Team memory
-
-Read it: [Memory](../memory.md#what-runs-write)
-
-Pull requests (add each number when it opens):
-
-- A run's agents write memory themselves
 
 ## Several designs in one chat
 
@@ -248,11 +958,11 @@ Pull requests (add each number when it opens):
 
 **Worca can encrypt the keys it saves. The key that opens them stays in your OS key store.**
 
-This is a Labs flag: Secret vault. It is off by default.
-
-Turn it on, and provider and model keys go into one encrypted file. So do MCP secrets, plugin secrets and the proxy login.
+It is on for native installs. Provider and model keys go into one encrypted file. So do MCP secrets, plugin secrets and the proxy login.
 
 Settings › General has a Secret vault card. It shows the state and the key store. It counts what is in the vault, by kind. It never shows a key.
+
+Keys you saved before move into the vault at the first start. `worca secrets export` is the way back to files.
 
 Turn on checks the key store first. Then it moves the keys saved in files. Check now tests the key store again. Reset starts over when the vault cannot be opened.
 
@@ -264,7 +974,7 @@ The vault protects copies of your files. It is not a sandbox. An agent that runs
 
 In a container the vault does nothing. The egress sidecar keeps the proxy login. The credential broker keeps the model key.
 
-Chips: Security · Settings · Setup assistant · Labs
+Chips: Security · Settings · Setup assistant
 
 Read it: [Secrets and the vault](../secrets.md)
 
@@ -775,45 +1485,11 @@ Pull requests (add each number when it opens):
 
 - Requirements: choose the harness and model per feature and per Product brief (#1234)
 
-## Shaper keeps going while you're away
-
-**You answer what to build. Away mode handles how to build it.**
-
-A sliced feature no longer stops at every plan while you are away. Away mode approves a slice outline and a plan whose checks passed, at once with a zero delay, and a later slice with **Ask me before each run** off continues the way it does when you are here. Clarify, the Requirements hold, a failed check, the planner's outline change and notes from the chat still wait for you, with no countdown. A requirement or plan concern is approved with the agreed text kept, and flagged *please check*. Every approval is a rule, costs nothing and reads `by Away mode` in the feature's log. This applies to anyone already using Away mode: *Never on this run* or pausing Away keeps a plan waiting, and a spend cap is worth setting, since a feature can now be built with no plan seen by anyone. `--yes` is unchanged.
-
-Chips: outline and plan approved · concerns flagged · what to build still waits · no decider cost · marks reach later slices
-
-Read it: [Shape it first](../shape-it-first.md)
-
-Pull requests (add each number when it opens):
-
-- Shaper keeps going while you're away
-
-## Ask me before each run asks before each run
-
-**Ask me before each run** on a slice outline now means what it says: with it on, each later run waits, not started, and the feature card shows *Needs you · Run 2 waits for you to start* with **Start now**. A later slice's plan continues by itself when its checks pass, either way. Away mode keeps a held run held.
-
-Read it: [Shape it first](../shape-it-first.md)
-
-## A lighter Requirements card
-
-**The Shaper's Requirements card now says what each persona wants, and why.**
-
-The decisions come first, with their answers stacked under each question, and an answer a perspective asked for carries its reason: `Security: emails are personal data, and exports get forwarded`. The agreed requirements fold into one line, `8 agreed · Product 2 · Engineering 1 · …`, and open grouped by perspective with your own first; ids move to the tooltip and to screen readers. The disc, the question numbers, the `Answered` pill and `Worca's picks marked` are gone. When a requirement fails its check, the fold opens by itself with that row first and **Ask for changes** becomes the primary. While the field is open, **Send changes** is the only primary. It reads the same in the chat run card, on the run page and on the feature page.
-
-Chips: decisions first · persona and reason · agreed fold · grouped by persona · one primary · three hosts
-
-Read it: [Shape it first](../shape-it-first.md)
-
-Pull requests (add each number when it opens):
-
-- A lighter Requirements card
-
 ## Set your roles once
 
 **Pick your models in the setup assistant. Everything else follows.**
 
-Your roles now beat Worca's own defaults. Shaper's role reviews use your role, not the built-in Sonnet 5.5. Every engine has roles now, Copilot CLI and the other beta engines included. The setup assistant shows roles for Claude and each engine it finds ready. The workspace scan runs on your Everyday tasks role. Create workspace saves no model of its own unless you change one, so its re-scans follow your roles. Old workspaces no longer ask for a model on every re-scan. The sub-agent picker says which Claude model each choice runs: sub-agents do not follow your roles yet.
+Your roles now beat Worca's own defaults. Role reviews use your role, not the built-in Sonnet 5.5. Every engine has roles now, Copilot CLI and the other beta engines included. The setup assistant shows roles for Claude and each engine it finds ready. The workspace scan runs on your Everyday tasks role. Create workspace saves no model of its own unless you change one, so its re-scans follow your roles. Old workspaces no longer ask for a model on every re-scan. The sub-agent picker says which Claude model each choice runs: sub-agents do not follow your roles yet.
 
 Chips: roles first · every engine · setup assistant · workspace scan · no re-scan prompt · honest sub-agent labels
 
@@ -825,9 +1501,9 @@ Pull requests (add each number when it opens):
 
 ## Built-in workflow models live on the Models page
 
-**Shaper runs on a Copilot-only install that is not signed in to Claude Code.**
+**The built-in workflows run on a Copilot-only install that is not signed in to Claude Code.**
 
-The built-in workflows no longer pin first-party Claude models. Each model they used is now a factory default on the Models page: a new **Second-opinion reviewer** helper job for Shaper's Product reviewer (Opus 5.5 · medium) and Memory defragment (Sonnet 5) show theirs as "(default)", and the Plan Review and Requirements Review step rows name theirs in the hint (Sonnet 5.5 · medium, role reviews only). When Claude Code is signed out, a factory default that needs the sign-in is dropped: the step uses your role, the run's model or Claude's default, and the run log says so once per setting. When the second opinion has no other model, it runs at another effort. A model you set is never replaced: if it needs the sign-in while signed out, the start is refused, naming the setting and the model.
+The built-in workflows no longer pin first-party Claude models. Each model they used is now a factory default on the Models page: a new **Second-opinion reviewer** helper job for a role review's second opinion (Opus 5.5 · medium) shows its own as "(default)", and the Plan Review step row names its own in the hint (Sonnet 5.5 · medium, role reviews only). When Claude Code is signed out, a factory default that needs the sign-in is dropped: the step uses your role, the run's model or Claude's default, and the run log says so once per setting. When the second opinion has no other model, it runs at another effort. A model you set is never replaced: if it needs the sign-in while signed out, the start is refused, naming the setting and the model.
 
 Chips: Models page · factory defaults · Second-opinion reviewer · signed out · one warning per setting · refused, never replaced
 
@@ -909,41 +1585,23 @@ Pull requests (add each number when it opens):
 - Ticket updates (#1072)
 - Ticket updates: Azure Boards and GitHub Issues (#1133)
 
-## Shaper: requirements first, the three cards
-
-**Agree the requirements before the plan, in cards that read like a conversation.**
-
-A medium or large Shaper task opens with one sentence, `You lead as Product, supported by QA and Security`, and a primary **Shape requirements**. The Requirements card lists what the perspectives agreed, then asks only what they could not settle: Worca's pick is already chosen and marked `recommended`, worded for the role you lead as. **Agree and plan** is the one primary; **Ask for changes** sends your words and your picks back. The plan card gains a **Requirements 7/8** fold that names any requirement no step delivers, and **Fix all** takes the primary until every one is covered. The Chat run card shows the same count while the run plans. A card proposed directly as Shaper now gets the same sentence and **Shape requirements** when medium or large. For a Product or Design lead, a code term with no plain wording now reads in words: `project:read` becomes `read access`, so a decision no longer loses half a sentence.
-
-Chips: Shape requirements · lead role · supporters · Requirements card · recommended picks · Requirements fold · Fix all · experimental: turn it on in Settings › Labs
-
-Read it: [Requirements first](../shape-it-first.md#requirements-first)
-
-Pull requests (add each number when it opens):
-
-- Shaper: shape the requirements first (#1139)
-- Shaper: requirements first, the three cards
-- Shaper: the requirements card on direct proposals, and readable product wording
-
 ## Independent reviewers for any workflow
 
 **Any workflow can review a plan with several independent reviewers, each on its own model.**
 
-A node's config can declare reviewer roles (for example Correctness and Security). The run starts one reviewer per role in parallel, each sees only its own role, and their findings go to the refiner in one file. Each role can run on its own model and effort, set in the workflow, the project's settings or for one run. Shaper's plan review now runs on this same step, unchanged for you.
+A node's config can declare reviewer roles (for example Correctness and Security). The run starts one reviewer per role in parallel, each sees only its own role, and their findings go to the refiner in one file. Each role can run on its own model and effort, set in the workflow, the project's settings or for one run.
 
 **Every finding gets an answer.** The refiner (or an implementer, now also allowed as a reviewer's sink) marks each finding fixed, or disputed with a reason; one it does not answer stays open. Each round records how many findings were raised, fixed, disputed and open, and the plan card shows those counts per role. When two roles ask for opposite changes to one section, the plan card asks you to decide, and your pick goes into the plan's Clarifications.
 
-Why: independent reviewers and a model per reviewer were Shaper-only; they are now part of the engine (#990).
+Why: independent reviewers and a model per reviewer are part of the engine (#990).
 
-**No silent fallbacks.** A model the run's engine cannot run (a Claude model on a Codex run, for a node or a role) is now named in a warning on the run page, once, instead of being dropped quietly. The Chat run card lists one Agents row per reviewer (`Plan Review · Architect` …) with a model and an effort. Shaper's Product reviewer runs on a different model from the others by default, and a new **Devil's advocate** perspective can be picked as an extra reviewer.
+**No silent fallbacks.** A model the run's engine cannot run (a Claude model on a Codex run, for a node or a role) is now named in a warning on the run page, once, instead of being dropped quietly. The Chat run card lists one Agents row per reviewer (`Plan Review · Architect` …) with a model and an effort. A role review can name one role as its second opinion, which runs on a different model by default.
 
-**Code role reviews.** Shaper's Review now reviews the diff as three independent roles, `correctness`, `security` and `fit` (Project fit), on the same engine step with the new `diff` target. Their merged findings go to the implementer's fix, and a clean role is skipped in later fix cycles. Any workflow's reviewer can opt in by node config, with its wires unchanged. Also added: the Chat Shaper card's Agents accordion lists three `Review Implementation · …` rows (a model per code role), and the run status card lists the code roles live while Review runs. The review loop's decision card lists the same role rows. The first review cycle runs 3 reviewer agents instead of 1. Rolling back to an older build in the middle of a run makes Review run as a single reviewer again, and an open plan question may then also count the code rounds.
-
-**The implementer can push back.** When the implementer of a Shaper run finds that the approved plan would work but its design is wrong, it says so instead of building that part. The plan approval comes back with its concern above the buttons: Ask for changes sends the plan back to the planner with the concern, Approve has it build the plan as written. Under `--yes` the concern is overridden and the audit log says so; Away mode waits for you.
+**Code role reviews.** A reviewer can review the diff as independent roles, for example `correctness`, `security` and `fit` (Project fit), on the same engine step with the new `diff` target. Their merged findings go to the implementer's fix, and a clean role is skipped in later fix cycles. Any workflow's reviewer opts in by node config, with its wires unchanged. The review loop's decision card lists the role rows.
 
 **Review quality per role.** `GET /api/stats/review-quality` sums each role's raised, fixed, disputed and open findings over finished runs, for plan and code reviews apart. It reads only the counts each run records, never the findings' text. Runs finished before this change have no data.
 
-Chips: role reviews · a model per role · node config · dropped-pick warning · per-reviewer rows · Devil's advocate · finding dispositions · conflict decisions · code role reviews · diff target · plan concerns · review quality API
+Chips: role reviews · a model per role · node config · dropped-pick warning · per-reviewer rows · Devil's advocate · finding dispositions · conflict decisions · code role reviews · diff target · review quality API
 
 Read it: [Per-role models](../models.md#per-role-models)
 
@@ -952,13 +1610,13 @@ Pull requests (add each number when it opens):
 - Independent reviewers, engine first (#990)
 - Cleanup: drop dead role-review paths (#990)
 
-## Shaper, Run presets and Cost tags leave Labs
+## Run presets and Cost tags leave Labs
 
-**Three Labs features are now simply part of Worca.**
+**Two Labs features are now simply part of Worca.**
 
-Shaper, Run presets and Cost tags are always on, with no switch in Settings › Labs. Keep awake leaves Labs too: it stays on by default, and its switch in the account menu is now an ordinary setting. If you had turned Keep awake off, it stays off.
+Run presets and Cost tags are always on, with no switch in Settings › Labs. Keep awake leaves Labs too: it stays on by default, and its switch in the account menu is now an ordinary setting. If you had turned Keep awake off, it stays off.
 
-Chips: Shaper · Run presets · Cost tags · Keep awake · out of Labs
+Chips: Run presets · Cost tags · Keep awake · out of Labs
 
 Read it: [Keep awake](../keep-awake.md)
 
@@ -1021,26 +1679,9 @@ Pull requests (add each number when it opens):
 
 - Re-scans run on the model you chose
 
-## Shape it first
-
-**Plan it before it builds.**
-
-Worca now shapes a thin or large task first: at most 3 questions, a plan written for the perspectives you pick, your approval, and then the run only builds. A task too big for one change is cut into slices, each with its own run, branch and pull request, stacked one on the next.
-
-Chips: Shaper · the plan card · checklists in review · plan in slices
-
-Read it: [Shape it first](../shape-it-first.md)
-
-Pull requests (add each number when it opens):
-
-- Shape it first: the engine
-- Shape it first: Chat features
-- Shape it first: review checklists
-- Shape it first: plan in slices
-
 ## Pin any workflow to the Chat home
 
-Any workflow can be a quick button on the Chat home: pin it from the Library row's ⋯ menu or the workflow page's **Workflows** menu. One pin sits in the row after the built-in tiles and the rest are listed in **More** under **Pinned**; Shaper is pinned by default. A pinned tile arms New run with that workflow. Read it: [Chat home](../chat-home.md)
+Any workflow can be a quick button on the Chat home: pin it from the Library row's ⋯ menu or the workflow page's **Workflows** menu. One pin sits in the row after the built-in tiles and the rest are listed in **More** under **Pinned**. A pinned tile arms New run with that workflow. Read it: [Chat home](../chat-home.md)
 
 ## Run presets (beta)
 
@@ -1082,12 +1723,12 @@ Pull requests (add each number when it opens):
 
 **One run model, one look, everywhere.**
 
-Runs, Shaper features and Run-after chains are now one thing on every surface: the Runs list, the chat card and the
+Runs and Run-after chains are now one thing on every surface: the Runs list, the chat card and the
 run and group pages draw the same dot, the same status line and the same actions. A **?** marks a run that is waiting
 on your answer (a question, a plan to approve, a gate or a recovery), a plain amber dot one that needs you because of
 its pull request (the chip says why), and a **!** one that failed. The list filters and groups from one View menu, rows can be selected and stopped,
 archived or deleted together, and any run can join a group. A server restart now pauses live runs and resumes them.
-Your existing runs, features, chains, archived runs and schedules carry over, and old links still open.
+Your existing runs, chains, archived runs and schedules carry over, and old links still open.
 
 Chips: one status line · ? asks you · View menu · select and act · groups · restart pauses
 
@@ -1162,6 +1803,62 @@ Pull requests (add each number when it opens):
 
 **The Chat home now has four feature tabs, Build, Review, Design and Automate, with a card for each thing you can start, and the top bar has one Activity panel.**
 
-A card sets up the composer and nothing more: New run, Shape a plan and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check, Tidy memory and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home sits a little above the middle of the page.
+A card sets up the composer and nothing more: New run, Build workflow and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home sits a little above the middle of the page.
 
 **Activity** shows Needs you first, then Recent, then **See all activity**, with one badge: the amber Needs you count, else a neutral count of what is new since you last opened it. The Scheduled tab moved out; Schedules stay in the sidebar.
+
+## One list of a run's files
+
+The run page's Agents tab no longer has an **Artifacts (N)** button under each agent card. The Artifacts tab lists the run's files.
+
+## Watch PR merges the base from the pull request's repository
+
+**Watch PR now takes the base it merges from the remote of the pull request's own repository, not from your Sync remote.**
+
+In a fork, where Sync remote is `origin` and the pull request is on `upstream`, a conflict or behind fix run used to merge
+your fork's old copy of the base. It now fetches and merges `upstream`'s. With no remote for the pull request's
+repository, the Sync remote is used as before. If the fetched base lacks the commit the pull request reports, no fix run
+starts: the watch stops and names the missing ref. Once you have fetched it, use **Resolve** for a merge conflict, or
+turn **Watch PR** off and on for a PR that is only behind. Pushing is unchanged.
+
+Chips: Watch PR · Git
+
+Pull requests (add each number when it opens):
+
+- Watch PR merges the base from the pull request's repository
+
+## Antigravity runs on managed machines
+
+**Antigravity (AGY) runs now work where an admin enforces "Proceed in sandbox", a run whose tools were all denied fails instead of finishing green, and Logs show Antigravity's thinking.**
+
+Some organisations set Antigravity's terminal commands to *Proceed in sandbox*. That overrides the flag worca uses to
+approve tools. Headless agy cannot ask, so it denied every command, and the run finished as a success with no changes.
+worca now gives agy allow rules: writes in the checkout and the run's folders, and a list of common commands that run
+in the sandbox. Set `agyAllowCommands` in settings.json to choose them. Commands run outside the sandbox only if you list
+them in `agyUnsandboxedCommands`, which you need where the sandbox cannot write. If agy denies the tools and no tool step
+finished, the step fails and names what was denied.
+
+The Logs tab now shows Antigravity's thinking too. agy leaves it out of the stream worca reads, so worca picks each
+step's thinking up from agy's own transcript as soon as the step finishes, and shows it as a Thinking row.
+
+Chips: Antigravity · Guardrails · Logs
+
+Pull requests (add each number when it opens):
+
+- Antigravity runs on managed machines
+
+## A run's PR follows its branch's upstream
+
+**A run whose branch was pushed under another name now shows its pull request.**
+
+Worca looked for a run's PR by the run's branch name, so a branch pushed with `git push origin HEAD:feat/x` and then
+set to track `origin/feat/x` showed no PR. It now follows the branch's upstream: the PR from `feat/x` on that remote's
+repository, not one from a same-named branch on someone else's fork. An upstream on a local branch, the remote's default
+branch, `dev`, `main`, `master` or the run's base is not trusted, so `git branch -u origin/dev` attaches no unrelated PRs.
+A branch that is itself on a remote under its own name is looked up by that name, not by its upstream.
+
+Chips: Runs · Pull requests
+
+Pull requests (add each number when it opens):
+
+- A run's PR follows its branch's upstream (#1962)

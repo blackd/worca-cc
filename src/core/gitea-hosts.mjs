@@ -1,8 +1,3 @@
-// src/core/gitea-hosts.mjs
-// Identifies the hosts in WORCA_GITEA_HOSTS. A host is Forgejo when it answers GET /api/forgejo/v1/version, Gitea
-// when it does not but answers GET /api/v1/version; the host's own token goes with the question when one is set,
-// because an instance that requires sign-in answers nobody else. Answers are kept in <worcaHome>/gitea-hosts.json, so
-// a host that is down when worca starts keeps what was learned. An unidentified host gets no API call.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { worcaHome } from './projects.mjs';
@@ -18,7 +13,6 @@ const file = () => join(worcaHome(), 'gitea-hosts.json');
 const FLAVOURS = new Set(['gitea', 'forgejo']);
 const NAME = Object.freeze({ gitea: 'Gitea', forgejo: 'Forgejo' });
 
-/** host → flavour, as the file has it. */
 function readStored() {
   if (!existsSync(file())) return new Map();
   const doc = JSON.parse(readFileSync(file(), 'utf8'));
@@ -33,13 +27,11 @@ const WHY = Object.freeze({
   refused: 'it refused the token set for it',
   unknown: 'it does not answer as Gitea or Forgejo',
 });
-const lastWhy = new Map();   // host → why the last probe gave no answer
+const lastWhy = new Map();
 
-/** The refusal an API call on an unidentified host gets. */
 export const notIdentified = (host) =>
   `${host} has not been identified yet as Gitea or Forgejo: ${WHY[lastWhy.get(host)] || 'Worca has not asked it yet'}. Worca asks again every two minutes`;
 
-/** Ask one host. @returns {Promise<{flavour: 'gitea'|'forgejo'|null, why: string|null}>} Never throws. */
 export async function probeHost(host, { fetchImpl = fetch, auth = null } = {}) {
   const status = (path) => fetchImpl(`https://${host}${path}`, { redirect: 'error', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     headers: { accept: 'application/json', ...(auth || {}) } }).then((r) => r.status, () => 0);
@@ -50,8 +42,6 @@ export async function probeHost(host, { fetchImpl = fetch, auth = null } = {}) {
   return { flavour: null, why: v === 0 ? 'unreachable' : v === 401 || v === 403 ? (auth ? 'refused' : 'sign-in') : 'unknown' };
 }
 
-/** Ask every listed host and remember the answers; a host that gives none keeps what was known.
- *  @returns {Promise<{host: string, flavour: string|null, was: string|null, why: string|null}[]>} */
 export async function refreshHosts({ env = process.env, fetchImpl } = {}) {
   const out = await Promise.all(listed(env).map(async (host) => {
     const was = flavourOf(host);
@@ -60,16 +50,14 @@ export async function refreshHosts({ env = process.env, fetchImpl } = {}) {
     if (flavour) { setFlavour(host, flavour); lastWhy.delete(host); } else lastWhy.set(host, why);
     return { host, flavour: flavour || was, was, why };
   }));
-  // Only the listed hosts are kept: one taken off the list is asked afresh if it comes back.
   const hosts = Object.fromEntries(out.filter((r) => r.flavour).map((r) => [r.host, r.flavour]));
   let stored = null;
-  try { stored = readStored(); } catch { /* unreadable: rewritten below */ }
+  try { stored = readStored(); } catch {}
   const same = !!stored && stored.size === Object.keys(hosts).length && Object.entries(hosts).every(([h, f]) => stored.get(h) === f);
   if (!same) writeJsonAtomic(file(), { $format: FORMAT, hosts });
   return out;
 }
 
-/** The server's start: ask every host and log what it learned; while one is unidentified, ask again every RETRY_MS. */
 export function watchHosts({ env = process.env, log = () => {}, fetchImpl, setTimer = setTimeout } = {}) {
   const round = async () => {
     const out = await refreshHosts({ env, fetchImpl }).catch(() => []);

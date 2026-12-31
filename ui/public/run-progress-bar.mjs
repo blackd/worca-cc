@@ -1,22 +1,10 @@
-// ui/public/run-progress-bar.mjs — the run progress bar (spec 2026-10-14 P2/P4/P8/P11). The stage bar is four
-// sections (runs redesign §2.3); every bar is neutral.
-// Idempotent painters over a host element: the skeleton is built once per mode, so the
-// fill elements survive every repaint and their widths transition (P2 "glides").
 import { STAGE_LABEL, progressWidth } from '../../src/shared/run-progress.mjs';
+import { h as el } from './dom.mjs';
 
 const MARKS = ['plan', 'build', 'review', 'ready'];
 const STATE_WORD = { done: 'done', current: 'now', waiting: 'waiting', skipped: 'not in this workflow' };
 
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-/** The bar for one run. `prog` is runProgress's result, or null to hide it. `pulse`: the working fill's edge pulses.
- *  `still` (slice 8): a held run's bar, whose fill does not move. */
-export function paintProgressBar(host, prog, { pulse = false, still = false } = {}) {
+export function paintProgressBar(host, prog, { pulse = false } = {}) {
   if (!host) return;
   host.hidden = !prog;
   if (!prog) return;
@@ -46,7 +34,6 @@ export function paintProgressBar(host, prog, { pulse = false, still = false } = 
         marks.appendChild(m);
       }
       kids.push(marks);
-      // P11: the breakdown, Advanced and up (the CSS level gate hides it in Simple, hover or not).
       const detail = el(doc, 'div', 'run-prog-detail');
       detail.dataset.minLevel = 'advanced';
       detail.setAttribute('role', 'tooltip');
@@ -56,8 +43,6 @@ export function paintProgressBar(host, prog, { pulse = false, still = false } = 
   }
   host.dataset.tone = prog.tone;
   host.dataset.pulse = pulse ? 'on' : 'off';
-  // Shaper small runs slice 8 (D6): a held run's bar stands still (no fill transition); only a still bar carries the mark.
-  if (still) host.dataset.still = 'on'; else delete host.dataset.still;
   if (!staged) {
     host.querySelector('.run-prog-fill').style.width = progressWidth(prog.fraction);
     return;
@@ -74,7 +59,6 @@ export function paintProgressBar(host, prog, { pulse = false, still = false } = 
   paintDetail(host.querySelector('.run-prog-detail'), prog);
 }
 
-/** P11: stages with their agents and states, plus the review pass count. No times. */
 function paintDetail(detail, prog) {
   const sig = JSON.stringify([prog.stages, prog.passes]);
   if (!detail || detail.dataset.sig === sig) return;
@@ -97,7 +81,6 @@ function paintDetail(detail, prog) {
   detail.replaceChildren(list);
 }
 
-/** The group's continuous bar (spec §2.3). `chain` has `{ total, fraction, text }` (chainProgress / groupProgress). */
 export function paintChainBar(host, chain) {
   if (!host) return;
   host.hidden = !chain || !(chain.total >= 2);
@@ -111,33 +94,4 @@ export function paintChainBar(host, chain) {
   }
   host.querySelector('.run-chain-label').textContent = chain.text;
   host.querySelector('.run-chain-track > .run-prog-fill').style.width = progressWidth(chain.fraction);
-}
-
-/** Small runs slice 9 (D8): a feature bar's progressbar values (feature-bar.mjs featureBar's `valueNow`, `valueMax` and
- *  `valueText`) on `host`, which is then no longer hidden from a screen reader. Writes an attribute only when it changes. */
-export function paintBarAria(host, bar) {
-  if (!host || !bar) return;
-  const set = (name, value) => { if (host.getAttribute(name) !== value) host.setAttribute(name, value); };
-  set('role', 'progressbar');
-  set('aria-label', 'Runs');
-  set('aria-valuemin', '0');
-  set('aria-valuemax', String(bar.valueMax));
-  set('aria-valuenow', String(bar.valueNow));
-  set('aria-valuetext', String(bar.valueText));
-  if (host.hasAttribute('aria-hidden')) host.removeAttribute('aria-hidden');
-}
-
-/**
- * P7: the Runs list's 3px line (the row builder calls it; paintRunsProgress patches it in place).
- * `from` is the width the row's previous line had before a rebuild ("37.50%"). The new line starts there,
- * and paintRunsProgress then moves it to the target, so a rebuilt row still glides (P2).
- */
-export function renderRowLine(doc, p, from = '') {
-  const line = el(doc, 'span', 'runs-row-prog');
-  line.setAttribute('aria-hidden', 'true');
-  line.dataset.tone = (p && p.tone) || 'blue';
-  const fill = doc.createElement('i');
-  fill.style.width = from || progressWidth(p ? p.fraction : 0);
-  line.appendChild(fill);
-  return line;
 }

@@ -1,5 +1,3 @@
-// src/core/pr/forgejo.mjs
-// Forgejo pull requests: the Gitea family implementation bound to the hosts of WORCA_GITEA_HOSTS identified as Forgejo.
 import { makeFamilyPr, FLAVOUR } from './gitea-family.mjs';
 import { forgejoHosts, forgejoAuthHeader, forgejoConfigured } from '../forgejo-credentials.mjs';
 import { hostSuffix } from '../gitea-family-credentials.mjs';

@@ -1,44 +1,25 @@
-// src/shared/graph/agent-meta.mjs
-// Agent metadata v2: ONE normalizer + validator for the registry loader (skip +
-// warn), the agent store (hard 400), the Agents-view port editor (live hints)
-// and agent-gen's read-back check. Pure — shared code cannot import
-// claude-runner.mjs, so the mock-role vocabulary is INJECTED.
 import { PORT_TYPES, MAX_PORTS_PER_SIDE, PORT_ID_RE } from './constants.mjs';
 import { normalizeAskBlock } from '../forms/form-def.mjs';
+import { isIconImageUrl } from './agent-icon.mjs';
+import { MODEL_ROLES, isModelRole } from '../model-roles.mjs';
 
 const AGENT_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-// PORT_ID_RE is P1's, NOT a local copy: spec §3 puts it in constants.mjs
-// precisely so the store's 400, P1's seed guard and the composer's editor hint
-// can never disagree. It is the STRICT lowerCamel form `/^[a-z][A-Za-z0-9]{0,31}$/`
-// — no `_`, no `-` (see the Q&A; `in_1` and `in-1` are INVALID port ids).
-/** The engine synthesizes a type-agnostic `await` gate on every agent node, so
- *  the id is RESERVED on BOTH sides and no sidecar may declare it. */
 const RESERVED_PORT_ID = 'await';
 const DOMAIN_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const COLORS = new Set(['green', 'peach', 'red', 'blue', 'violet', 'amber']);
 const RUNNER_TYPES = new Set(['producer', 'verifier', 'clarifier']);
-/** What an agent may write outside its output ports: 'code' (the worktree — implementer tool
- *  set) or 'memory' (worca's memory mount only — Read/Write/Edit/Glob/Grep, no Bash). */
-const SIDE_EFFECTS = new Set(['code', 'memory']);
-/** Run progress: the stage an agent moves the run bar into. Optional; scripts never carry it. */
+const WRITES = new Set(['outputs']);
 export const PROGRESS_STAGES = Object.freeze(['plan', 'build', 'review']);
 const PROGRESS_STAGE_SET = new Set(PROGRESS_STAGES);
 const INPUT_AS = new Set(['file', 'answers', 'fix-review', 'worktree']);
-/** The port type each non-default `as` renderer requires. `file` is the default
- *  and is materialized on NON-VOID inputs only, which makes `worktree` the only
- *  `as` a void input takes. */
 const AS_REQUIRES_TYPE = { answers: 'json', 'fix-review': 'md', worktree: 'void' };
 const OUTPUT_WHEN = new Set(['always', 'blocking', 'clean']);
 const OUTPUT_STORES = new Set(['run', 'project']);
 const WORKSPACE_STRATEGIES = new Set(['explore', 'task', 'review']);
 const FILENAME_TOKENS = new Set(['cycle', 'vsuffix', 'base']);
-/** Sort key a sidecar that omits `order` gets. Exported so the registry loader
- *  (agent-registry.mjs normalizeMeta) backfills the SAME value this normalizer
- *  does — a sidecar validateMetaV2 certifies must never vanish from the registry. */
 export const DEFAULT_ORDER = 999;
-const TYPES = [...PORT_TYPES].filter((t) => t !== 'any');   // `any` is engine-only, never declarable
+const TYPES = [...PORT_TYPES].filter((t) => t !== 'any');
 
-/** `{key: meta}` from a registry LIST (the /api/agents payload shape). */
 export function indexByKey(list) {
   const out = {};
   for (const m of Array.isArray(list) ? list : []) {
@@ -47,9 +28,6 @@ export function indexByKey(list) {
   return out;
 }
 
-/** The palette one-liner and the generic system-prompt fallback: the NON-VOID
- *  ids per side; an all-void side falls back to its declared ids so the sentence
- *  never degenerates to "produces .". */
 export function derivePortSummary(meta) {
   const ids = (ports) => {
     const list = Array.isArray(ports) ? ports.filter(Boolean) : [];
@@ -63,12 +41,10 @@ export function derivePortSummary(meta) {
   return `Reads ${reads.join(', ')}; produces ${writes.join(', ')}.`;
 }
 
-/** Pure validation for the store's 400 path. Silent by design — the load path warns. */
 export function validateMetaV2(raw, opts = {}) {
   return { errors: normalizeAgentMeta(raw, { ...opts, warn: () => {} }).errors };
 }
 
-/** money-saved design §5: `{ factor?: >=0, hours?: >=0 }`; anything else is dropped with a warning. */
 export function readHumanEffort(raw, warn = () => {}) {
   if (raw === undefined) return null;
   const ok = (v) => v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
@@ -83,11 +59,10 @@ export function readHumanEffort(raw, warn = () => {}) {
   return out;
 }
 
-/**
- * @param {object} raw parsed sidecar
- * @param {{mockWriterRoles?:Set<string>, warn?:(msg:string)=>void}} [opts]
- * @returns {{meta:object|null, errors:string[]}} meta is meaningful only when errors is empty
- */
+export function modelRoleProblem(raw) {
+  return raw?.modelRole === undefined || isModelRole(raw.modelRole) ? '' : `modelRole must be one of ${MODEL_ROLES.join(', ')}; ignored`;
+}
+
 export function normalizeAgentMeta(raw, opts = {}) {
   const errors = [];
   const err = (msg) => errors.push(msg);
@@ -110,10 +85,6 @@ export function normalizeAgentMeta(raw, opts = {}) {
   const order = raw.order === undefined ? DEFAULT_ORDER : Number(raw.order);
   if (!Number.isFinite(order)) err('order must be a number');
 
-  // agentFile is a PATH: the registry joins it onto the layer's agents dir and
-  // reads it as the agent's system prompt AND for its `tools:` frontmatter, so
-  // it takes the SAME basename rule as verdict.filename / outputs[].filename.
-  // A non-<key>.md basename stays legal — every built-in uses worca-cc-<role>.md.
   const agentFile = typeof raw.agentFile === 'string' && raw.agentFile.trim() ? raw.agentFile.trim() : null;
   if (agentFile && (/[\\/]/.test(agentFile) || agentFile.includes('..'))) {
     err(`agentFile "${agentFile}" must be a plain basename`);
@@ -127,8 +98,6 @@ export function normalizeAgentMeta(raw, opts = {}) {
   if (runnerType === 'clarifier' && !outputs.some((p) => p.type === 'json')) {
     err('runnerType "clarifier" requires at least one json output port');
   }
-  // Two outputs may share one filename template only with an identical type (the
-  // refiner's clean/blocking plan arms); allocation then yields ONE path.
   const typeByTemplate = new Map();
   for (const p of outputs) {
     if (!p.filename) continue;
@@ -137,13 +106,21 @@ export function normalizeAgentMeta(raw, opts = {}) {
     else if (prev !== p.type) err(`outputs: filename template "${p.filename}" is shared by ports of different types`);
   }
 
-  // Scope coercion mirrors color: anything but the explicit 'workspace-only'
-  // marker is a normal project agent, so a typo fails safe to a VISIBLE agent.
   const scope = raw.scope === 'workspace-only' ? 'workspace-only' : 'project';
-  if (raw.sideEffect !== undefined && !SIDE_EFFECTS.has(raw.sideEffect)) err(`sideEffect must be one of ${[...SIDE_EFFECTS].join(', ')}`);
+  if (raw.writes !== undefined) {
+    if (!WRITES.has(raw.writes)) err(`writes must be one of ${[...WRITES].join(', ')}`);
+    else {
+      if (raw.sideEffect !== undefined) err('writes "outputs" cannot go with sideEffect');
+      if (!outputs.length && !verdict) err('writes "outputs" needs an output port or a verdict to write');
+      for (const p of Array.isArray(raw.outputs) ? raw.outputs : []) {
+        if (p && typeof p === 'object' && p.extraFiles !== undefined) err(`writes "outputs" cannot go with extraFiles (outputs.${p.id})`);
+      }
+    }
+  }
   if (raw.progressStage !== undefined && !PROGRESS_STAGE_SET.has(raw.progressStage)) {
     err(`progressStage must be one of ${PROGRESS_STAGES.join(', ')}`);
   }
+  if (raw.writesProject !== undefined && typeof raw.writesProject !== 'boolean') err('writesProject must be true or false');
   if (raw.workspaceStrategy !== undefined && !WORKSPACE_STRATEGIES.has(raw.workspaceStrategy)) {
     err(`workspaceStrategy must be one of ${[...WORKSPACE_STRATEGIES].join(', ')}`);
   }
@@ -155,8 +132,8 @@ export function normalizeAgentMeta(raw, opts = {}) {
     else if (scope !== 'workspace-only') err('workspaceVariantOf requires scope "workspace-only"');
     else workspaceVariantOf = target;
   }
-  // An unknown mockRole is a WARNING, never a 400: the field is dropped and the
-  // generic mock-role fallback chain applies.
+  const roleProblem = modelRoleProblem(raw);
+  if (roleProblem) warn(`[agent-registry] ${key || '<unkeyed>'}: ${roleProblem}`);
   let mockRole = null;
   if (raw.mockRole !== undefined) {
     const role = typeof raw.mockRole === 'string' ? raw.mockRole.trim() : '';
@@ -165,11 +142,6 @@ export function normalizeAgentMeta(raw, opts = {}) {
     else warn(`[agent-registry] ${key || '<unkeyed>'}.mockRole: unknown mock role "${role}"; ignored (the generic mock chain applies)`);
   }
 
-  // Sidecar ask forms (spec §3). Gate 1 lives in the shared forms core; a form
-  // that fails it is DROPPED, never fatal — the agent stays usable with generic
-  // questions (§5). The drop needs its OWN channel to the registry's diagnostics
-  // sink, because `warn`'s last line is how scanMetaLayer names the reason a
-  // WHOLE sidecar was skipped, and a dropped form skips nothing.
   const askBlock = raw.ask === undefined ? null : normalizeAskBlock(raw.ask);
   const onDropForm = typeof opts.onDropForm === 'function' ? opts.onDropForm : null;
   for (const d of askBlock?.dropped || []) {
@@ -199,9 +171,6 @@ export function normalizeAgentMeta(raw, opts = {}) {
     requiresSkills: Array.isArray(raw.requiresSkills)
       ? raw.requiresSkills.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim())
       : [],
-    // Asset folders shipped under worca's own assets/, staged into the RUN
-    // FOLDER before the first node runs (run-assets.mjs). Validated here rather
-    // than at stage time so a bad name is a sidecar error, not a mid-run abort.
     requiresAssets: Array.isArray(raw.requiresAssets)
       ? raw.requiresAssets.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim())
       : [],
@@ -210,26 +179,26 @@ export function normalizeAgentMeta(raw, opts = {}) {
     portSummary: '',
   };
   meta.portSummary = derivePortSummary(meta);
-  // Capability defaults are applied at READ time, never written into the entry:
-  // an absent field means "the default", so a v2 entry stays diffable against
-  // the sidecar that produced it.
   if (verdict) meta.verdict = verdict;
-  // Absent when the agent declares no SURVIVING form, so a sidecar without forms
-  // round-trips byte-identically through the store (the fixed key set is what
-  // makes {...existing, ...raw} safe).
   if (askBlock && Object.keys(askBlock.forms).length) meta.ask = { forms: askBlock.forms };
-  if (SIDE_EFFECTS.has(raw.sideEffect)) meta.sideEffect = raw.sideEffect;
+  if (raw.sideEffect === 'code') meta.sideEffect = 'code';
+  if (WRITES.has(raw.writes) && raw.sideEffect === undefined && (outputs.length || verdict)) meta.writes = raw.writes;
   if (PROGRESS_STAGE_SET.has(raw.progressStage)) meta.progressStage = raw.progressStage;
   const humanEffort = readHumanEffort(raw.humanEffort, (m) => warn(`[agent-meta] "${key || '<unkeyed>'}": ${m}`));
   if (humanEffort) meta.humanEffort = humanEffort;
+  if (raw.iconImage !== undefined) {
+    if (isIconImageUrl(raw.iconImage)) meta.iconImage = raw.iconImage;
+    else warn(`[agent-meta] "${key || '<unkeyed>'}": iconImage must be a png or svg base64 data URL within the size cap; ignored`);
+  }
+  if (isModelRole(raw.modelRole)) meta.modelRole = raw.modelRole;
   if (mockRole) meta.mockRole = mockRole;
   if (raw.wantsRequest) meta.wantsRequest = true;
-  // P3 (U13): the agent expects a code repository in its cwd — a non-blocking hint for runs without a project.
   if (raw.needsRepo === true) meta.needsRepo = true;
   if (raw.workspaceFanOut) meta.workspaceFanOut = true;
   if (WORKSPACE_STRATEGIES.has(raw.workspaceStrategy)) meta.workspaceStrategy = raw.workspaceStrategy;
   if (workspaceVariantOf) meta.workspaceVariantOf = workspaceVariantOf;
   if (raw.placeable !== undefined && !raw.placeable) meta.placeable = false;
+  if (raw.writesProject === false) meta.writesProject = false;
   return { errors, meta };
 }
 
@@ -264,10 +233,6 @@ function readPortHead(raw, side, seen, err) {
   return port;
 }
 
-/**
- * @param {{noPromptFields?:boolean}} [opts] scripts: `as`, `directive` and `expands`
- *  are prompt-side and REFUSED; no default `as` is stamped either.
- */
 export function readInputs(raw, err, warn, opts = {}) {
   if (!Array.isArray(raw)) { err('inputs must be an array'); return []; }
   if (raw.length > MAX_PORTS_PER_SIDE) err(`inputs: at most ${MAX_PORTS_PER_SIDE} ports per side (got ${raw.length})`);
@@ -276,9 +241,6 @@ export function readInputs(raw, err, warn, opts = {}) {
   for (const p of raw) {
     const port = readPortHead(p, 'inputs', seen, err);
     if (!port) continue;
-    // A loop receiver is excused from the first-execution barrier, so `loop` and
-    // `required` can never both hold. Coerced rather than rejected — but it is
-    // authoring intent quietly overruled, hence the warning.
     const loop = !!p.loop;
     let required = p.required === undefined ? true : !!p.required;
     if (loop && required) {
@@ -311,19 +273,9 @@ export function readInputs(raw, err, warn, opts = {}) {
   return out;
 }
 
-// Exactly one dir, `*` only in the basename. The dir segment must carry a
-// non-dot character: `[A-Za-z0-9_.-]+` alone accepts a bare `.`, and the `..`
-// check below does not catch it — so `./deck.html` validated, and
-// _indexExtraFiles then keyed its prune on the prefix `"./"`, which matches no
-// stored row (a top-level file is stored under its bare name). Every top-level
-// file would be re-attributed on every sweep. No shipped sidecar spells it that
-// way, but sidecars are agent-written, so the validator is the place to say no.
 const EXTRA_GLOB_RE = /^(?=[^/]*[A-Za-z0-9_-])[A-Za-z0-9_.-]+\/[A-Za-z0-9_.*-]+$/;
 const EXTRA_KIND_RE = /^[a-z][a-z0-9-]{0,31}$/;
 
-/** Optional `extraFiles: [{ kind, glob }]` on a non-void output port — one-level
- *  globs under the pipeline dir the engine indexes after the step. Returns the
- *  cleaned array, or undefined when absent/invalid (pushing errors via `err`). */
 function readExtraFiles(p, portId, err) {
   if (p.extraFiles === undefined) return undefined;
   if (p.type === 'void') { err(`outputs.${portId}: void ports carry no extraFiles`); return undefined; }
@@ -339,10 +291,6 @@ function readExtraFiles(p, portId, err) {
   return out;
 }
 
-/**
- * @param {{allowEmptyOutputs?:boolean, who?:string}} [opts] scripts may declare zero
- *  outputs (a pure side effect); `who` names the declarer in the `when` error.
- */
 export function readOutputs(raw, hasVerdict, err, opts = {}) {
   if (!Array.isArray(raw)) { err('outputs must be an array'); return []; }
   if (raw.length === 0 && !opts.allowEmptyOutputs) err('at least one output port is required');

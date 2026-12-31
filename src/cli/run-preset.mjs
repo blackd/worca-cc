@@ -1,26 +1,28 @@
-// src/cli/run-preset.mjs — `worca run --preset NAME --prompt "…"` (docs/run-presets.md, #712 slice 3).
-// Unlike `worca --prompt`, this start goes THROUGH the Worca server: the preset's scope, owner and broken-item checks
-// live there (POST /api/run with presetId, 409 preset-broken), so the CLI sends only the prompt, the target and
-// what the preset contributes to New run's body (slice 1 proved that normalizes to the hand-made body).
 import http from 'node:http';
 import { resolve } from 'node:path';
-import { readUiInstance, probeUi, DEFAULT_UI_HOST, DEFAULT_UI_PORT, UI_TOKEN_HEADER } from '../core/ui-instance.mjs';
+import { readUiInstance, probeUi, dialHost, DEFAULT_UI_HOST, DEFAULT_UI_PORT, UI_TOKEN_HEADER } from '../core/ui-instance.mjs';
 import { projectKey } from '../core/store.mjs';
 import { presetRunBody } from '../shared/run-presets.mjs';
+import { capabilitiesOf } from '../shared/workflow-capabilities.mjs';
+import { planFromFlags } from './run-plan-flags.mjs';
 
-export const RUN_HELP = `worca run --preset NAME --prompt "…" [--title T] [--project DIR | --workspace ID]
+export const RUN_HELP = `worca run --preset NAME [--prompt "…"] [--plan PATH | --plan-run ID:PATH] [--title T] [--project DIR | --workspace ID]
 
-Start a run from one of your run presets, with just a prompt. The run goes through the
+Start a run from one of your run presets, with just a prompt or a plan. The run goes through the
 running Worca server (start it with: worca ui), which checks the preset first.
   --preset NAME     a preset's name (any case); presets for any project, or pinned to this one
-  --prompt TEXT     what to do
+  --prompt TEXT     what to do; a preset with Hindsight needs none
+  --plan PATH       build this file of the project as written (with --workflow auto, or a workflow that takes a plan)
+  --plan-run ID:PATH  build this file of an ended run as written
   --title T         the run's title
   --project DIR     the project (default: the current directory)
   --workspace ID    a workspace instead of a project
 Exits 1 when the preset is unknown here or cannot start, naming why. Works against a local
 Worca server; a server that asks you to sign in answers with its sign-in hint.`;
 
-const VALUE_FLAGS = new Set(['--preset', '--prompt', '--title', '--project', '--workspace']);
+const VALUE_FLAGS = new Set(['--preset', '--prompt', '--title', '--project', '--workspace', '--plan', '--plan-run']);
+
+export const PLAN_FILE_WORKSPACE = '--plan reads a file of one project; with --workspace, give --plan-run ID:PATH instead.';
 
 function parseRunArgs(argv, fail) {
   const flags = {};
@@ -31,35 +33,26 @@ function parseRunArgs(argv, fail) {
     const name = a.startsWith('--') && eq > 0 ? a.slice(0, eq) : a;
     if (!VALUE_FLAGS.has(name)) { unknown.push(a); continue; }
     const v = eq > 0 && a.startsWith('--') ? a.slice(eq + 1) : argv[++i];
-    // `worca run --preset --prompt x` must not take "--prompt" as the preset's name.
     if (v === undefined || v === '' || (eq < 0 && v.startsWith('--'))) fail(`${name} needs a value; see: worca run help`);
     flags[name.slice(2)] = v;
   }
   if (unknown.length) fail(`unknown option(s): ${unknown.join(' ')}; see: worca run help`);
   if (!flags.preset) fail('worca run needs --preset NAME (to start without a preset: worca --prompt "…")');
-  if (!flags.prompt) fail('worca run needs --prompt "…"');
   if (flags.project && flags.workspace) fail('give --project or --workspace, not both');
+  if (flags.plan && flags.workspace) fail(PLAN_FILE_WORKSPACE);
   return flags;
 }
 
-/** The running Worca server's base URL, or null. Dialed the way probeUi's private dialHost does
- *  (src/core/ui-instance.mjs): a wildcard bind (0.0.0.0, ::, empty) goes to 127.0.0.1, any other host as is
- *  (bracketed when IPv6), so a `localhost` bind that Node put on ::1 is reached on the same address the probe used.
- *  Not uiUrl: that keeps 0.0.0.0, and the host guard answers 403 to that Host (src/core/remote-access.mjs). */
 export async function findUi() {
   const inst = readUiInstance();
   const host = inst && inst.host ? inst.host : DEFAULT_UI_HOST;
   const port = inst && inst.port ? inst.port : DEFAULT_UI_PORT;
   const probe = await probeUi({ host, port });
   if (probe.state !== 'worca' || probe.info?.legacy) return null;
-  const dial = !host || host === '0.0.0.0' || host === '::' ? DEFAULT_UI_HOST
-    : host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-  return `http://${dial}:${port}`;
+  return `http://${dialHost(host)}:${port}`;
 }
 
-const HTTP_TIMEOUT_MS = 30_000;   // a server that accepts and then hangs must not hang the terminal
-/** JSON over http.request (agent:false, Connection: close — the ui-instance.mjs choice, never fetch). Sends the
- *  instance file's token, which a server under agent isolation asks of every caller on its own box (G1). */
+const HTTP_TIMEOUT_MS = 30_000;
 function httpJson(method, url, body) {
   return new Promise((done, reject) => {
     const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
@@ -72,7 +65,7 @@ function httpJson(method, url, body) {
       res.on('error', reject);
       res.on('end', () => {
         let json = null;
-        try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* not JSON */ }
+        try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
         done({ status: res.statusCode, json });
       });
     });
@@ -83,9 +76,6 @@ function httpJson(method, url, body) {
   });
 }
 
-/** /api/run answers the runs-map id, but `worca logs` and `worca runs list` know runs by pipeline id, which the
- *  server sets on the run's first state event (after the answer). Polls the live list for it; null when it does not
- *  show within `waitMs` or the list cannot be read. */
 async function pipelineIdOf(base, query, runId, waitMs) {
   const url = `${base}/api/runs?${new URLSearchParams(query)}`;
   const until = Date.now() + waitMs;
@@ -99,15 +89,15 @@ async function pipelineIdOf(base, query, runId, waitMs) {
   }
 }
 
-/** @returns {Promise<number>} 0 started, 1 refused (unknown, pinned elsewhere, broken, no server, flag off) */
 export async function cmdRun(argv, { out = console.log, err = (s) => process.stderr.write(`${s}\n`), fail, ui = findUi, cwd = process.cwd(), pipelineWaitMs = 10_000 } = {}) {
   if (['help', '--help', '-h'].includes(argv[0])) { out(RUN_HELP); return 0; }
   const flags = parseRunArgs(argv, fail);
+  const planIn = planFromFlags({ plan: flags.plan, planRun: flags['plan-run'] }, { projectDir: resolve(cwd, flags.project || '.'), cwd });
+  if (planIn.error) fail(planIn.error);
   const say = (s) => err(`worca run: ${s}`);
   const base = await ui();
   if (!base) { say('--preset sends the run to the Worca server, and none is running; start it with: worca ui'); return 1; }
 
-  // A server that dies between the probe and these calls rejects httpJson: say so instead of main()'s fatal stack.
   const lost = (e) => { say(`lost the Worca server (${e && e.message})`); return null; };
   const listed = await httpJson('GET', `${base}/api/presets`).catch(lost);
   if (!listed) return 1;
@@ -126,8 +116,11 @@ export async function cmdRun(argv, { out = console.log, err = (s) => process.std
     return 1;
   }
 
+  const hasTask = flags.prompt || flags.plan || flags['plan-run'];
+  if (!hasTask && !capabilitiesOf(preset.setup?.workflowId).scansRuns) fail('worca run needs --prompt "…", --plan PATH or --plan-run ID:PATH');
+
   const task = { ...(flags.workspace ? { workspaceId: flags.workspace } : { projectDir: resolve(cwd, flags.project || '.') }),
-    prompt: flags.prompt, ...(flags.title ? { title: flags.title } : {}) };
+    ...(flags.prompt ? { prompt: flags.prompt } : {}), ...(planIn.plan ? { plan: planIn.plan } : {}), ...(flags.title ? { title: flags.title } : {}) };
   const started = await httpJson('POST', `${base}/api/run`, presetRunBody(preset, task)).catch(lost);
   if (!started) return 1;
   if (started.status === 200 && started.json?.runId) {

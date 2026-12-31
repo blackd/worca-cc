@@ -9,8 +9,9 @@ and cost, exactly as it would on its own.
 
 **Sub-agents on Claude are not on yet.** Claude Code sessions run their steps as sub-agents only after the owner has
 run the Phase 0 spikes against the real CLI and the S7b go/no-go (the reference pipeline run with and without a
-session, compared for quality) has passed. Until the owner flips that gate, every Sub-agents session on Claude runs as
-separate sessions, and the run says so (One conversation needs no sub-agents). The mock engine (`--mock`, the Mock switch) runs sessions as sub-agents today, with the
+session, compared for quality) has passed. Their scripts are no longer in the tree: take them back with
+`git checkout 4e0132b65 -- tools/spikes/session-host`. Until the owner flips that gate, every Sub-agents session on
+Claude runs as separate sessions, and the run says so (One conversation needs no sub-agents). The mock engine (`--mock`, the Mock switch) runs sessions as sub-agents today, with the
 flag on.
 
 ## What a session is
@@ -35,7 +36,7 @@ session.
 | One conversation (`shared`) | The steps run as consecutive turns of one conversation (`--resume`), so each step sees what the steps before it said and did. There is no main agent: each turn is the step itself, with its own model, effort and tools, its role and task in the turn's message. A reviewer then reads the implementer's reasoning, so its review is not independent (the inspector warns). The conversation never rotates. | Chosen per session in its settings (How it runs › One conversation). It needs only the Labs flag: every engine can resume a session |
 | Separate sessions | Every step starts its own harness session, exactly as without a session. The tray is drawn dashed and says why. | Anything else: the flag is off, the engine has no sub-agents, the gate is closed, the CLI is too old, the steps use different model endpoints, or the kill switch is set |
 
-A step's ×N task slices always run outside the session, one harness session each, and so does a role review. A session
+A step's ×N tasks always run outside the session, one harness session each, and so does a role review. A session
 that keeps a sub-agent dispatch from happening is switched to separate sessions for the rest of the run (see
 Troubleshooting). Worca promises nothing about the harness beyond this: the steps behave as they would on their own.
 
@@ -47,7 +48,7 @@ Troubleshooting). Worca promises nothing about the harness beyond this: the step
 | Codex | Separate sessions until its spikes (S10) pass | No live stream of a sub-agent's work |
 | Copilot CLI | Separate sessions until S10 passes | Reports no cost: tokens only, cost blank |
 | OpenCode | Separate sessions until S10 passes | A sub-agent's steps only after the turn |
-| Cursor, Gemini CLI, Goose, Qwen Code | Separate sessions | No sub-agents |
+| Cursor, Antigravity, Goose, Qwen Code | Separate sessions | No sub-agents |
 
 With the Labs flag on, a session set to One conversation runs as one conversation on every engine in this table.
 
@@ -71,7 +72,7 @@ With the Labs flag on, a session set to One conversation runs as one conversatio
 
 - 2 to 4 steps (`MAX_SESSION_MEMBERS = 4`), all agent cards, consecutive: no other card runs between two of them. The
   validator names the rule a selection breaks.
-- ×N task slices and role reviews run outside the session (one harness session each); the run-start notice names the
+- ×N tasks and role reviews run outside the session (one harness session each); the run-start notice names the
   step whose tasks or reviews do.
 - One conversation has no main agent, so the three limits below are the sub-agents mode's only: each of its turns is
   the step's own spawn with the step's own flags, and the conversation never rotates.

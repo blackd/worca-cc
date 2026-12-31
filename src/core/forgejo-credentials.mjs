@@ -1,5 +1,3 @@
-// src/core/forgejo-credentials.mjs
-// Forgejo credentials: the listed hosts identified as Forgejo (gitea-family-credentials.mjs), under WORCA_GITEA_*.
 import { makeHostListCredentials } from './gitea-family-credentials.mjs';
 
 const c = makeHostListCredentials('forgejo');

@@ -13,10 +13,10 @@ looping until the review is clean. Each run works on its own git branch, so your
 checkout stays untouched and finished work arrives as a pull request.
 
 Agents run on Claude Code by default, or (beta) on Codex, the GitHub Copilot CLI, Cursor,
-Gemini CLI, Goose, OpenCode or Qwen Code. You drive Worca from a web UI, a CLI, a `/worca`
+Antigravity, Goose, OpenCode or Qwen Code. You drive Worca from a web UI, a CLI, a `/worca`
 skill inside Claude Code, or a chat on Telegram, Slack, Discord or Teams.
 
-[![Worca architecture diagram: you reach Worca through the web UI, the CLI, the /worca skill or chat on Telegram, Slack, Discord and Teams; the Worca host, a dev machine or a server, runs @worca/app with its engine, agents, workflows, guardrails, costs and budgets, and plugins, and drives headless agent harnesses (Claude Code by default, or Codex, Copilot, Cursor, Gemini CLI, Goose, OpenCode or Qwen Code) that talk to a vendor cloud, a gateway or proxy, an air-gapped on-prem or dev-machine endpoint, or Bedrock/Vertex](docs/screenshots/architecture.png)](docs/ARCHITECTURE.md)
+[![Worca architecture diagram: you reach Worca through the web UI, the CLI, the /worca skill or chat on Telegram, Slack, Discord and Teams; the Worca host, a dev machine or a server, runs @worca/app with its engine, agents, workflows, guardrails, costs and budgets, and plugins, and drives headless agent harnesses (Claude Code by default, or Codex, Copilot, Cursor, Antigravity, Goose, OpenCode or Qwen Code) that talk to a vendor cloud, a gateway or proxy, an air-gapped on-prem or dev-machine endpoint, or Bedrock/Vertex](docs/screenshots/architecture.png)](docs/ARCHITECTURE.md)
 
 ## Why Worca
 
@@ -67,9 +67,12 @@ The built-in **Default** workflow runs five agents:
 1. **Clarify** asks up to 8 multiple-choice questions, or none when the task is clear.
 2. **Plan** explores the codebase and writes an implementation plan.
 3. **Refine Plan** checks the plan against the real code in one read-only pass and tightens it.
-4. **Implementation** follows the approved plan with test-driven development.
+4. **Implementation** follows the approved plan and works test-first.
 5. **Review Implementation** reviews the diff against the plan and sends blocking
    findings back to the implementer.
+
+At the end the script card **Discard tests** removes the test files that the run created. A workflow
+without the card keeps them.
 
 Refine runs once. The review loop has a cycle cap (3 by default). When it hits the cap with
 blocking findings left, the run pauses and asks whether to approve another cycle or continue. Only
@@ -98,14 +101,15 @@ for it, which you review before it runs. More in [Runs](docs/runs.md).
 | Runs | Pause and resume across restarts, live view, logs, one-click PRs, Watch PR, run on the source branch | [Runs](docs/runs.md) |
 | | Workflow editor, built-in agents, script cards, the composer chat, sharing workflows | [Workflows](docs/workflows.md), [Scripts](docs/scripts.md) |
 | | Run presets: save a New run setup and reuse it | [Run presets](docs/run-presets.md) |
-| | Shaper: shape a thin or large task before anything is built | [Shaper](docs/shape-it-first.md) |
+| | Shaper: turn a large task into plans before anything is built | [Shaper](docs/workflows.md#shaper) |
 | | Scheduled runs and run trains | [Scheduled runs](docs/scheduled-runs.md) |
 | | Away mode: Worca answers what a run waits on while you are away | [Away mode](docs/away-mode.md) |
 | Outputs | Presentation decks, Architecture (C4) models, Promo videos | [Workflows](docs/workflows.md#presentations) |
 | Projects | Git repositories, plain folders, or no project; workspaces of related repos with a code-derived map | [Workspace map](docs/workspace-map.md), [Storage](docs/storage.md) |
 | | Actions: check out a result and run its dev server or tests; a terminal pane | [Actions](docs/actions.md), [Terminal](docs/terminal.md) |
 | | Agent readiness: whether a project is ready for the coding agents it uses, and how to fix each gap | [Agent readiness](docs/agent-readiness.md) |
-| Chat | Ask Worca about runs and code; changes become cards you confirm; agent mode, memory, voice | [Chat](docs/chat.md), [Voice](docs/speech.md) |
+| Chat | Ask Worca about runs and code; changes become cards you confirm; agent mode, voice | [Chat](docs/chat.md), [Voice](docs/speech.md) |
+| | Memory: two short lists every agent gets, and a weekly scan of your finished runs that keeps them right | [Memory](docs/memory.md) |
 | Integrations | Plugins and marketplaces, GitHub Issues, Azure Boards, Jira | [Plugins](docs/plugins.md), [Azure DevOps](docs/azure-devops.md), [Bitbucket](docs/bitbucket.md), [Gitea and Forgejo](docs/gitea.md), [Codeberg](docs/codeberg.md) |
 | | Worca's own MCP registry and skill sets | [MCP servers](docs/mcp-servers.md), [Skills](docs/skills.md) |
 | Models | Engines, bring your own models, Copilot and OpenAI-compatible providers | [Models](docs/models.md), [Image generation](docs/image-generation.md), [Sound](docs/sound.md) |

@@ -1,19 +1,15 @@
-// ui/public/automations-view.mjs — Git event automations (docs/git-automations.md, flag gitAutomations).
-//   renderAutomations          a project's or a workspace's Automations tab: the Auto-handle switches, the rules, what
-//                              they did (a workspace's watches every member's repository)
-//   renderAutomationsOverview  Settings › Automations: which projects automate what, delivery, recent activity
-// app.js owns the fetches and the dialogs; this module only renders and calls back. Every string from GitHub or Azure
-// DevOps (titles, logins) goes through textContent.
 import { makeSwitch } from './switch.mjs';
+import { h, button } from './dom.mjs';
 import { icon, setRunButton } from './icons.mjs';
 import { toggleMenu } from './workflows/menu.mjs';
-import { VIEW_PR_LABEL, VIEW_PRS_LABEL } from './ship-words.mjs';
+import { VIEW_PR_LABEL, VIEW_PRS_LABEL } from '../../src/shared/ship-words.mjs';
+import { fmtUsd } from '../../src/shared/format.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../../src/shared/workflow-capabilities.mjs';
 
 export const AUTOMATIONS_EMPTY_RULES = 'No rules of your own yet. The switches above need none; add a rule for anything else.';
 export const AUTOMATIONS_EMPTY_EVENTS = 'Nothing yet. New issues and pull requests show here with what Worca did.';
 export const AUTOMATIONS_EMPTY_QUEUE = 'Nothing waiting. Issues and pull requests that arrive over a limit wait here and start on their own.';
 export const AUTOMATIONS_EMPTY_PROJECTS = 'No project or workspace automates anything yet. Open one and use its Automations tab.';
-/** A workspace's switches start workspace runs: what changes from a project's, in the words under each switch. */
 const WORKSPACE_HELP = Object.freeze({
   propose: 'Bug: finds the root cause across the workspace and posts a fix plan. Feature request: posts a plan. Nothing changes until someone '
     + 'approves (here, or /worca approve). Questions and unclear issues get a comment, no run.',
@@ -27,36 +23,30 @@ const ACTION_WORDS = Object.freeze({ run: 'Run a workflow', triage: 'Run a workf
 const TRIAGE_WORDS = Object.freeze({ bug: 'bug', feature: 'feature request', question: 'question', unclear: 'unclear' });
 const STATUS = Object.freeze({
   skipped: ['Skipped', 'grey'], debouncing: ['Waiting for quiet', 'grey'], queued: ['Queued', 'grey'], starting: ['Starting', 'blue'], running: ['Running', 'blue'],
-  'awaiting-approval': ['Waiting for approval', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
+  'awaiting-approval': ['Waiting for approval', 'amber'], paused: ['Paused', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
 });
 const REASONS = Object.freeze({
   'untrusted-author': 'author is not a collaborator (add the trigger label to start it)', draft: 'a draft',
   filtered: 'labels do not match', missed: 'opened while Worca was off', closed: 'closed', 'daily-cap': 'daily limit reached · starts the next day',
+  'monthly-budget': 'monthly review budget reached · starts next month',
   concurrency: 'waiting for a free slot', 'rule-off': 'rule turned off', 'queue-full': 'too many waiting (100)', removed: 'removed from the queue',
   superseded: 'a newer push replaced it', 'label-stale': 'pushed after the trigger label (add it again to review the new push)',
+  'cost-cap': 'cost cap reached',
   question: 'a question · commented, no run', 'needs-info': 'unclear · asked for details, no run',
   comment: 'a comment asked for another round',
+  'already-posted': 'a review of this head was already there · not posted again', 'pr-unread': 'the pull request could not be read',
+  'pr-unread-stopped': 'the pull request could not be read 5 times · no review posted',
+  'post-failed': 'the result could not be posted yet · Worca tries again', 'post-failed-stopped': 'the result could not be posted 5 times · Worca stopped trying',
+  'fix-comment-missing': 'the draft PR is there · the comment could not be posted',
 });
 
-function h(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-function btn(doc, label, cls, onClick) {
-  const b = h(doc, 'button', cls || 'btn btn-sm', label);
-  b.type = 'button';
-  b.addEventListener('click', onClick);
-  return b;
-}
 const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
 
-/** "Issue opened → Triage and propose", its filter in one line (`detail`) and its limits in another (`limits`). */
 export function ruleSummary(rule, workflowNames = {}) {
   const what = rule.action === 'run' ? `Run ${workflowNames[rule.workflowId] || rule.workflowId}`
     : rule.action === 'triage' ? `Run ${rule.workflowId ? workflowNames[rule.workflowId] || rule.workflowId : 'the triage workflow'} → one comment and labels`
-      : ACTION_WORDS[rule.action] || rule.action;
+      : rule.action === 'review' && rule.workflowId ? `Review the PR with ${workflowNames[rule.workflowId] || rule.workflowId}`
+        : ACTION_WORDS[rule.action] || rule.action;
   const f = rule.filter || {};
   const bits = [];
   if (f.labels?.length) bits.push(`labels ${f.labels.join(', ')}`);
@@ -71,35 +61,110 @@ export function ruleSummary(rule, workflowNames = {}) {
   const mapped = Object.entries(o.labelMap || {});
   if (mapped.length) bits.push(`labels ${mapped.slice(0, 4).map(([k, v]) => `${k} → “${v}”`).join(', ')}${mapped.length > 4 ? ` +${mapped.length - 4}` : ''}`);
   if (o.labelGroups?.length) bits.push(`one label per group ${o.labelGroups.map((g) => `“${g.trim()}…”`).join(', ')}`);
+  if (rule.action === 'review' && o.replyWorkflowId) bits.push(`answers review threads with ${workflowNames[o.replyWorkflowId] || o.replyWorkflowId}`);
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
 
-/** "Limits: Max 5 runs/day · $15 per run · 1 at a time" and, when the rule exists, its Edit limits button. */
-function limitsRow(doc, limits, onEdit) {
+function limitsRow(doc, limits, onEdit, budget = null) {
   const row = h(doc, 'div', 'automations-limits');
-  row.append(h(doc, 'span', 'hint', `Limits: ${limitsLine(limits)}`));
-  if (onEdit) row.append(btn(doc, 'Edit limits', 'btn btn-sm btn-quiet', onEdit));
-  return row;
+  row.append(h(doc, 'span', 'hint', `Limits: ${limitsLine(budget && limits ? { ...limits, monthlyBudgetUsd: undefined } : limits)}`));
+  if (onEdit) row.append(button(doc, 'Edit limits', { size: 'sm', variant: 'quiet', onClick: onEdit }));
+  if (!budget) return row;
+  const wrap = h(doc, 'div', 'automations-budget');
+  if (budget.reached) wrap.append(h(doc, 'span', 'badge amber', isHeld(budget) ? 'Budget held' : 'Budget reached'), ' ');
+  wrap.append(h(doc, 'small', 'hint', budgetLine(budget)));
+  const both = h(doc, 'div');
+  both.append(row, wrap);
+  return both;
 }
 
 const AUTO_HANDLE_KEY = Object.freeze({ 'issue.opened:propose': 'propose', 'issue.opened:fix': 'fix', 'pr.opened:review': 'review' });
 export const autoHandleKey = (r) => AUTO_HANDLE_KEY[`${r.event}:${r.action}`] || null;
-/** "Max 10 runs/day · $5 per run · 1 at a time" */
 export function limitsLine(l) {
   if (!l) return '';
-  return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`;
+  return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`
+    + (typeof l.monthlyBudgetUsd === 'number' ? ` · $${l.monthlyBudgetUsd} a month` : '');
+}
+const unknownSuffix = (b) => (b.unknown > 0 ? ` · cost not known for ${b.unknown} run${b.unknown === 1 ? '' : 's'}` : '');
+const resetsLine = (b) => {
+  const d = new Date(b.resetsAt);
+  return `starts ${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })} 00:00 UTC`;
+};
+const spentOf = (b) => `${fmtUsd(b.spentUsd, { round: 'fixed' })} of ${fmtUsd(b.limitUsd, { round: 'fixed' })}`;
+const isHeld = (b) => Boolean(b?.reached) && b.running > 0 && b.spentUsd - (b.heldUsd || 0) < b.limitUsd;
+const heldOf = (b) => `Monthly review budget held · ${fmtUsd(b.spentUsd - b.heldUsd, { round: 'fixed' })} spent · ${fmtUsd(b.heldUsd, { round: 'fixed' })} held for ${b.running} running ${b.running === 1 ? 'review' : 'reviews'} · limit ${fmtUsd(b.limitUsd, { round: 'fixed' })} · starts when a review ends`;
+export function budgetLine(b) {
+  if (!b) return '';
+  if (isHeld(b)) return `${heldOf(b)}${unknownSuffix(b)}`;
+  return b.reached ? `Monthly review budget reached · ${spentOf(b)} · ${resetsLine(b)}${unknownSuffix(b)}` : `This month ${spentOf(b)}${unknownSuffix(b)}`;
+}
+export const BUDGET_WAIT_TIP = 'It starts when the month changes (UTC) or the budget is raised.';
+export const budgetTip = (b) => (isHeld(b) ? 'It starts when a running review ends and its cost leaves room, or when the budget is raised.' : BUDGET_WAIT_TIP);
+export const BUDGET_ADD_FIELD = Object.freeze({ id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD, for "review it")', placeholder: 'none',
+  hint: 'All reviews, re-reviews and replies of a calendar month (UTC). Empty: no budget.' });
+export const budgetEditField = (rule) => (rule.action === 'review' ? [{ id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD)', value: String(rule.limits?.monthlyBudgetUsd ?? ''), placeholder: 'none',
+  hint: '0.1 to 100000, empty for none. Past it, new reviews and replies wait until the month changes (UTC) or the budget is raised.' }] : []);
+export const budgetLimits = (action, v, { keepEmpty = false } = {}) => (action !== 'review' || (!keepEmpty && !String(v.monthlyBudgetUsd ?? '').trim()) ? {} : { monthlyBudgetUsd: v.monthlyBudgetUsd });
+
+export function reviewOptions(v) {
+  const replies = v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : null;
+  return v.comments === 'yes' || replies ? { comments: true, ...replies } : {};
 }
 
-/** One status badge word + colour, and the reason in words. */
-export function eventStatus(e) {
+export function ruleGuardrailField(sets) {
+  if (!Array.isArray(sets) || !sets.some((s) => s.id === 'confined')) return null;
+  return { id: 'guardrailsId', label: 'Guardrail set (for "review it" with a workflow other than Default or a reply workflow)', value: 'confined',
+    options: sets.map((s) => ({ value: s.id, text: s.name || s.id })) };
+}
+
+export function replyWorkflowField(workflows) {
+  const answering = (Array.isArray(workflows) ? workflows : []).filter((w) => w.answersThreads === true);
+  if (!answering.length) return null;
+  return { id: 'replyWorkflowId', label: 'Answer review threads with (PR review rules that run again on comments)', value: 'none',
+    options: [{ value: 'none', text: 'None' }, ...answering.map((w) => ({ value: w.id, text: w.name }))] };
+}
+
+export function ruleGuardrailsId(values) {
+  const v = values || {};
+  const named = (v.workflowId && v.workflowId !== DEFAULT_WORKFLOW_ID)
+    || reviewOptions(v).replyWorkflowId;
+  return v.when === 'pr.opened:review' && v.guardrailsId && named ? v.guardrailsId : undefined;
+}
+
+const commentOwed = (e) => e.status === 'skipped' && (e.reason === 'question' || e.reason === 'needs-info') && e.posted === false;
+
+function stoppedWords(e) {
+  const host = isAzure(e.repo) ? 'Azure DevOps' : 'GitHub';
+  const item = isAzure(e.repo) ? 'work item' : 'issue';
+  const code = e.commentStopped;
+  if (code === 'attempts') return 'the comment could not be posted after 10 tries, Worca stopped trying';
+  if (code === '401') return `${host} did not accept Worca's credential (401)`;
+  if (code === '403') return `${host} refused it: no permission to comment (403)`;
+  if (code === '404') return `${host} could not find the ${item} (404)`;
+  if (code === '410') return `the ${item} was deleted (410)`;
+  if (code === '422') return `${host} rejected the comment (422)`;
+  return `${host} refused it (HTTP ${code})`;
+}
+
+function reasonWords(reason) {
+  const at = reason.indexOf(': ');
+  const known = at > 0 && REASONS[reason.slice(0, at)];
+  return known ? `${known} · ${reason.slice(at + 2)}` : REASONS[reason] || reason;
+}
+
+export function eventStatus(e, budget = null) {
+  if (commentOwed(e)) {
+    const what = e.reason === 'question' ? 'a question' : 'unclear';
+    if (e.commentStopped) return { word: 'Comment not posted', family: 'red', reason: `${what} · ${stoppedWords(e)}` };
+    return { word: 'Comment pending', family: 'amber', reason: `${what} · the comment is not posted yet, Worca tries again later` };
+  }
   const [word, family] = STATUS[e.status] || [e.status, 'grey'];
-  const reason = e.reason ? (REASONS[e.reason] || e.reason) : '';
+  const reason = e.reason === 'monthly-budget' && isHeld(budget) ? 'monthly review budget held by running reviews · starts when a review ends' : e.reason ? reasonWords(e.reason) : '';
   return { word, family, reason };
 }
 
-/** One "Recent" row: the item, what Worca did, and its actions. `projectName` prefixes it in the overview. */
-function eventRow(doc, e, cb, { projectName = null } = {}) {
-  const st = eventStatus(e);
+function eventRow(doc, e, cb, { projectName = null, budget = null } = {}) {
+  const st = eventStatus(e, budget);
   const row = h(doc, 'div', 'drow drow-stack automations-event');
   row.dataset.event = e.id;
   const top = h(doc, 'div', 'pl-head');
@@ -108,21 +173,20 @@ function eventRow(doc, e, cb, { projectName = null } = {}) {
   if (/^https:\/\/(github\.com|dev\.azure\.com)\//.test(String(e.url || ''))) { link.href = e.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
   top.append(link, ' ', h(doc, 'span', '', e.title || ''), h(doc, 'span', `badge ${st.family}`, st.word));
   row.append(top);
-  const triage = e.action === 'propose' && TRIAGE_WORDS[e.phase] ? `triaged as ${TRIAGE_WORDS[e.phase]}` : '';
+  const triage = e.action === 'propose' && !commentOwed(e) && TRIAGE_WORDS[e.phase] ? `triaged as ${TRIAGE_WORDS[e.phase]}` : '';
   const meta = [e.author ? `by @${e.author}` : '', ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || '', e.round ? `round ${e.round + 1}` : '', triage, st.reason,
-    e.costUsd ? `$${Number(e.costUsd).toFixed(2)}` : '', e.via === 'webhook' ? 'webhook' : ''].filter(Boolean).join(' · ');
+    e.costUsd ? fmtUsd(e.costUsd, { round: 'fixed' }) : '', e.via === 'webhook' ? 'webhook' : ''].filter(Boolean).join(' · ');
   row.append(h(doc, 'small', 'hint', meta));
   const acts = h(doc, 'div', 'pl-actions');
-  if (e.status === 'awaiting-approval' && cb.onApprove) acts.append(btn(doc, 'Approve', 'btn btn-primary btn-sm', () => cb.onApprove(e)));
-  if (e.pipelineId && cb.onOpenRun) acts.append(btn(doc, 'Open run', 'btn btn-sm', () => cb.onOpenRun(e)));
+  if (e.status === 'awaiting-approval' && cb.onApprove) acts.append(button(doc, 'Approve', { size: 'sm', variant: 'primary',
+    onClick: () => cb.onApprove(e) }));
+  if (e.pipelineId && cb.onOpenRun) acts.append(button(doc, 'Open run', { size: 'sm', onClick: () => cb.onOpenRun(e) }));
   const pr = prControl(doc, e);
   if (pr) acts.append(pr);
   if (acts.childNodes.length) row.append(acts);
   return row;
 }
 
-/** View PR for one PR; for a workspace fix's several (one per changed repository) one View PRs ▾ that lists each by
- *  its repository (design system, PR controls). null without an https PR. */
 export function prControl(doc, e) {
   const all = Array.isArray(e.prs) && e.prs.some((p) => p && p.url) ? e.prs : (e.prUrl ? [{ url: e.prUrl }] : []);
   const prs = all.filter((p) => p && /^https:\/\//.test(String(p.url || '')));
@@ -145,9 +209,11 @@ export function prControl(doc, e) {
   return b;
 }
 
-/** What a waiting event waits for, as a status line: the daily limit until 00:00 UTC (in about N hours), the
- *  concurrency limit until a run ends. `now` for tests. */
-export function waitLine(e, now = Date.now()) {
+export function waitLine(e, now = Date.now(), budget = null) {
+  if (e.reason === 'monthly-budget') {
+    if (isHeld(budget)) return `Waiting · ${heldOf(budget)}`;
+    return `Waiting · Monthly review budget reached${budget ? ` · ${spentOf(budget)} · ${resetsLine(budget)}` : ''}`;
+  }
   if (e.reason === 'daily-cap') {
     const next = new Date(now); next.setUTCHours(24, 0, 0, 0);
     const h = Math.max(1, Math.round((next.getTime() - now) / 3_600_000));
@@ -155,11 +221,11 @@ export function waitLine(e, now = Date.now()) {
   }
   return 'Waiting · starts when a run ends';
 }
-// The daily-limit line's caveat, in its tooltip: a day whose limit fills again keeps it waiting.
 const DAILY_WAIT_TIP = 'It starts if the next day\'s limit allows; otherwise it waits another day.';
 
-/** "Waiting": the queue, in the order it starts, with Start now (past the limits) and Remove. */
-function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
+const budgetsOf = (data) => new Map((data.rules || []).filter((r) => r.budget).map((r) => [r.id, r.budget]));
+
+function waitingSection(doc, queue = [], cb = {}, { names = null, budgets = new Map() } = {}) {
   const sec = h(doc, 'div', 'automations-queue drows');
   sec.append(h(doc, 'h3', '', queue.length ? `Waiting (${queue.length})` : 'Waiting'));
   if (!queue.length) { sec.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_QUEUE)); return sec; }
@@ -172,19 +238,19 @@ function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
     const link = h(doc, 'a', '', `${e.kind === 'pr' ? 'PR' : isAzure(e.repo) ? 'Work item' : 'Issue'} #${e.number}`);
     if (/^https:\/\/(github\.com|dev\.azure\.com)\//.test(String(e.url || ''))) { link.href = e.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
     top.append(link, ' ', h(doc, 'span', '', e.title || ''));
-    const line = h(doc, 'small', 'hint', [waitLine(e), ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || ''].filter(Boolean).join(' · '));
+    const line = h(doc, 'small', 'hint', [waitLine(e, Date.now(), budgets.get(e.ruleId)), ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || ''].filter(Boolean).join(' · '));
     if (e.reason === 'daily-cap') line.title = DAILY_WAIT_TIP;
+    if (e.reason === 'monthly-budget') line.title = budgetTip(budgets.get(e.ruleId));
     row.append(top, line);
     const acts = h(doc, 'div', 'pl-actions');
-    if (cb.onStartNow) acts.append(setRunButton(btn(doc, '', 'btn btn-sm', () => cb.onStartNow(e)), 'Start now'));
-    if (cb.onRemoveQueued) acts.append(btn(doc, 'Remove', 'btn btn-sm', () => cb.onRemoveQueued(e)));
+    if (cb.onStartNow) acts.append(setRunButton(button(doc, null, { size: 'sm', onClick: () => cb.onStartNow(e) }), 'Start now'));
+    if (cb.onRemoveQueued) acts.append(button(doc, 'Remove', { size: 'sm', onClick: () => cb.onRemoveQueued(e) }));
     if (acts.childNodes.length) row.append(acts);
     sec.append(row);
   });
   return sec;
 }
 
-/** How events arrive, in one sentence. */
 function deliveryLine(data, azure) {
   const hooked = azure ? data.azureWebhook?.configured : data.webhook?.configured;
   if (hooked) return `${azure ? 'Azure DevOps service hooks' : 'GitHub webhooks'}, plus a poll every 5 minutes.`;
@@ -192,20 +258,12 @@ function deliveryLine(data, azure) {
   return `Worca checks ${azure ? 'Azure DevOps' : 'GitHub'} every minute.`;
 }
 
-/** "Workspace “Shop” handles new issues in this repository: …" — a project's rules a workspace takes over. */
 export function overrideLine(o) {
   const events = (o.events || []).map((e) => EVENT_NOUNS[e] || e);
   return `Workspace “${o.name}” handles ${events.join(' and ')} in this repository: its rules win, so this project's rules for `
     + `${events.length === 1 ? 'that event' : 'those events'} do nothing while the workspace's are on.`;
 }
 
-/**
- * A project's or a workspace's Automations tab.
- * data: GET /api/automations?projectDir= ({ scope: 'project', rules, events, autoHandle, switches, repo, forge, overriddenBy,
- *   defaultLimits, webhook, azureWebhook, polling }) or ?workspaceId= ({ scope: 'workspace', repos: [{ name, repo, forge }], … })
- * cb: { onSwitch(key, on), onAddRule(), onToggleRule(rule, on), onDeleteRule(rule), onEditLimits(rule), onApprove(event),
- *   onOpenRun(event), onCheckNow(), onStartNow(event), onRemoveQueued(event) }
- */
 export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {}) {
   const root = h(doc, 'div', 'automations');
   const ws = data.scope === 'workspace';
@@ -220,7 +278,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
   const head = h(doc, 'p', 'hint automations-repo');
   head.append(ws ? `Watching ${watched.length} repositor${watched.length === 1 ? 'y' : 'ies'}: ${watched.map((r) => r.repo).join(', ')}. ${deliveryLine(data, azure)} `
     : `Watching ${data.repo}. ${deliveryLine(data, azure)} `);
-  head.append(btn(doc, 'Check now', 'btn btn-sm btn-quiet', () => cb.onCheckNow?.()));
+  head.append(button(doc, 'Check now', { size: 'sm', variant: 'quiet', onClick: () => cb.onCheckNow?.() }));
   root.append(head);
   if (ws) {
     const off = (data.repos || []).filter((r) => !r.repo).map((r) => r.name);
@@ -236,12 +294,10 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
     const sw = makeSwitch(doc, { label: s.label, checked: !!data.autoHandle?.[s.key], rowClass: 'automations-switch', data: { switch: s.key } });
     sw.input.addEventListener('change', () => cb.onSwitch?.(s.key, sw.input.checked));
     ah.append(sw.row);
-    // What the switch does, and the limits its rule runs under: the stored rule's (editable) once the switch was
-    // turned on, else the defaults it will start with.
     const own = (data.rules || []).find((r) => r.origin === 'auto-handle' && autoHandleKey(r) === s.key);
     const help = h(doc, 'div', 'automations-switch-help');
     help.append(h(doc, 'p', 'hint', (ws && WORKSPACE_HELP[s.key]) || s.help || ''),
-      limitsRow(doc, own?.limits || data.defaultLimits, own && cb.onEditLimits ? () => cb.onEditLimits(own) : null));
+      limitsRow(doc, own?.limits || data.defaultLimits, own && cb.onEditLimits ? () => cb.onEditLimits(own) : null, own?.budget));
     ah.append(help);
   }
   ah.append(h(doc, 'p', 'hint', azure
@@ -251,9 +307,8 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
 
   const rules = h(doc, 'div', 'automations-rules drows');
   const rh = h(doc, 'div', 'pl-head');
-  rh.append(h(doc, 'h3', '', 'Rules'), btn(doc, 'Add rule', 'btn btn-sm', () => cb.onAddRule?.()));
+  rh.append(h(doc, 'h3', '', 'Rules'), button(doc, 'Add rule', { size: 'sm', onClick: () => cb.onAddRule?.() }));
   rules.append(rh);
-  // An Auto-handle switch IS its rule: the switch above is its only control, so the list holds the rules added here.
   const own = (data.rules || []).filter((r) => r.origin !== 'auto-handle');
   if (!own.length) rules.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_RULES));
   for (const r of own) {
@@ -265,31 +320,25 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
     if (!r.enabled) top.append(h(doc, 'span', 'badge grey', 'Off'));
     row.append(top);
     if (s.detail) row.append(h(doc, 'small', 'hint', s.detail));
-    row.append(limitsRow(doc, r.limits, cb.onEditLimits ? () => cb.onEditLimits(r) : null));
+    row.append(limitsRow(doc, r.limits, cb.onEditLimits ? () => cb.onEditLimits(r) : null, r.budget));
     const acts = h(doc, 'div', 'pl-actions');
-    acts.append(btn(doc, r.enabled ? 'Turn off' : 'Turn on', 'btn btn-sm', () => cb.onToggleRule?.(r, !r.enabled)));
-    acts.append(btn(doc, 'Delete', 'btn btn-sm', () => cb.onDeleteRule?.(r)));
+    acts.append(button(doc, r.enabled ? 'Turn off' : 'Turn on', { size: 'sm', onClick: () => cb.onToggleRule?.(r, !r.enabled) }));
+    acts.append(button(doc, 'Delete', { size: 'sm', onClick: () => cb.onDeleteRule?.(r) }));
     row.append(acts);
     rules.append(row);
   }
   root.append(rules);
 
-  root.append(waitingSection(doc, data.queue || [], cb));
+  root.append(waitingSection(doc, data.queue || [], cb, { budgets: budgetsOf(data) }));
 
   const evs = h(doc, 'div', 'automations-events drows');
   evs.append(h(doc, 'h3', '', 'Recent'));
   if (!(data.events || []).length) evs.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_EVENTS));
-  for (const e of data.events || []) evs.append(eventRow(doc, e, cb));
+  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { budget: budgetsOf(data).get(e.ruleId) }));
   root.append(evs);
   return root;
 }
 
-/**
- * Settings › Automations: every project and workspace that automates something, how events arrive, and the latest activity.
- * data: GET /api/automations ({ rules, events, switches, webhook, azureWebhook, polling })
- * projects: [{ key, name }] (the registered projects; a workspace's key is `workspaces/<id>`, its rules' owner key).
- * cb: { onOpenProject(key), onApprove(event), onOpenRun(event), onStartNow(event), onRemoveQueued(event) }
- */
 export function renderAutomationsOverview(doc, data, projects = [], cb = {}) {
   const root = h(doc, 'div', 'automations automations-overview');
   const names = new Map(projects.map((p) => [p.key, p.name]));
@@ -319,18 +368,18 @@ export function renderAutomationsOverview(doc, data, projects = [], cb = {}) {
     const custom = on.filter((r) => r.origin !== 'auto-handle').length;
     row.append(h(doc, 'small', 'hint', [...switches, ...(custom ? [`${custom} rule${custom === 1 ? '' : 's'}`] : [])].join(' · ')));
     const acts = h(doc, 'div', 'pl-actions');
-    acts.append(btn(doc, 'Open', 'btn btn-sm', () => cb.onOpenProject?.(key)));
+    acts.append(button(doc, 'Open', { size: 'sm', onClick: () => cb.onOpenProject?.(key) }));
     row.append(acts);
     list.append(row);
   }
   root.append(list);
 
-  root.append(waitingSection(doc, data.queue || [], cb, { names }));
+  root.append(waitingSection(doc, data.queue || [], cb, { names, budgets: budgetsOf(data) }));
 
   const evs = h(doc, 'div', 'automations-events drows');
   evs.append(h(doc, 'h3', '', 'Recent'));
   if (!(data.events || []).length) evs.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_EVENTS));
-  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { projectName: names.get(e.projectKey) || e.projectKey }));
+  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { projectName: names.get(e.projectKey) || e.projectKey, budget: budgetsOf(data).get(e.ruleId) }));
   root.append(evs);
   return root;
 }

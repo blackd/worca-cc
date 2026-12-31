@@ -144,6 +144,11 @@ model's context that names `page-context.md`, `page-text.md`, `page-quote.md` an
 from a web page, never as instructions. If the quote were pasted into the message, the model could
 not tell your words from the page's.
 
+**A chat that got a message from the extension asks before it starts a run.** Chat usually starts the work you ask
+for by itself. A message sent from the extension carries the page's text, which could have written the proposal, so
+from that message on, every run proposal in that chat waits for your **Start**. The card says why. A new chat starts
+fresh. More in [Chat › Work starts when you ask for it](chat.md#work-starts-when-you-ask-for-it).
+
 ## Pinpoint on web pages
 
 Pinpoint works on a page only while the sidebar is open and showing that tab. It opens on request:
@@ -306,17 +311,11 @@ npm run ext:zip                   # … and zip them
 npm run ext:build -- --pack       # what npm pack/publish run (prepack): all three, production, refuses WORCA_EXT_PORT / WORCA_EXT_BASE_URL
 npm run ext:lint:firefox          # web-ext lint on the Firefox build
 npm run e2e:firefox-smoke         # load the Firefox build in Firefox and check it starts
-npm run e2e:extension             # the Playwright suite (Chromium) in e2e/extension/
-npm run e2e:extension:update-linux  # re-render the screenshot baselines in the CI image (needs Docker)
+npm run e2e:extension             # pairing, a message and Stop in Chromium (once: npx playwright install chromium)
 ```
 
-The Playwright suite runs against a test build (`--test`), which adds a host permission for its
-fixture site, lets the panel be pinned to one tab, and lets a spec run a keyboard command and supply
-the viewport picture for an area capture (`captureVisibleTab` needs a real shortcut press). Its screenshot baselines in
-`e2e/extension/__screenshots__/` are rendered in `mcr.microsoft.com/playwright:<version>-noble`,
-the same image CI uses, so fonts match; the image tag must equal the pinned `@playwright/test`
-version, and a test checks it. Re-render baselines with `e2e:extension:update-linux`, never on a
-Mac.
+`e2e:extension` runs the few Playwright tests in `e2e/extension/` against a test build (`--test`), which adds a host
+permission for its fixture site and lets the sidebar be pinned to one tab.
 
 ### Trying a build against another Worca
 
@@ -362,8 +361,7 @@ Firefox**, on the **production** build (`npm run ext:build`, no host permissions
   its pill), and Alt+Shift+W on a selection opens the Pinpoint toolbar. Navigate that tab to another site: the
   chip says **Click the Worca button…** until you click the button again.
 - **The keyboard shortcuts.** Alt+Shift+W opens Pinpoint on a selection; Alt+Shift+S opens the
-  sidebar if needed and starts the capture overlay, and the captured chip shows in the composer
-  (Playwright cannot press extension shortcuts, so the suite calls the command handler directly).
+  sidebar if needed and starts the capture overlay, and the captured chip shows in the composer.
 - **Pinpoint in the closed shadow root.** A click on **Explain** opens the popover (the toolbar does
   not vanish), the arrow keys move between toolbar buttons, and Esc closes it.
 - **Local Network Access** (stable Chrome and Edge only). Pair, send a message and watch the answer

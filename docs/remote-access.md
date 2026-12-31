@@ -319,9 +319,13 @@ both set, worca posts a few seconds after start and then every 60 s:
   less than 5% of the disk is free, start-up maintenance failed or the scheduler has stalled. The
   reason is in worca's log, not in the heartbeat.
 - `nextScheduledAt` is the next planned start in Unix seconds (runs that wait for another run have
-  no time yet and don't count), or `null`.
+  no time yet and don't count), or `null`. An automation event that waits for its rule's daily run
+  limit counts too: it starts at the next UTC midnight.
 - `suspendable` is `true` when stopping the container now interrupts nothing: no active run, Ask
-  turn, terminal, action or setup job.
+  turn, terminal, action or setup job, and no [automation](git-automations.md) work that is due
+  soon (an issue in its quiet time, a queued event that can start, a finished run whose result is
+  not posted yet, a comment to post again). Automation work that makes no progress for an hour, or
+  that waits for a paused run, does not keep the instance up.
 - The body holds counts, the version and true/false values only: no titles, projects or names.
 
 ## Outbound network policy (hosting platform)
@@ -403,6 +407,9 @@ container shell to check that `github.com` and `api.anthropic.com` get through. 
   its key page, agents never hold a key, and costs are charged to whoever caused them.
 - An outbound network policy set by a hosting platform (`WORCA_EGRESS_MODE`) holds only programs
   that honour `HTTPS_PROXY`; see [Outbound network policy](#outbound-network-policy-hosting-platform).
+- A request through Cloudflare ends after 100 s with `HTTP 524`, and worca still finishes the work behind it. A task
+  source allowed more than 100 s (`timeoutMs`, see [Plugins](plugins.md#tasks-from-your-tracker)) can therefore show
+  `HTTP 524` in the New run source panel, Requirements import/export or Ticket updates; try again.
 - Desktop features act on the server: the folder picker becomes a text field
   (`WORCA_NO_NATIVE_DIALOG=1`).
 - The in-app folder browser, adding a project by path and installing agents into a folder stay inside

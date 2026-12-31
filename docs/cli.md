@@ -13,17 +13,33 @@ worca "Add a /search endpoint"     # bare prompt, from inside the project
 # use a markdown brief as the prompt (a relative path is read from the project)
 worca --project /path/to/your/project --file ./brief.md --title "Search feature"
 
+# build a plan that already exists, as written (Auto, or a workflow that takes a plan; Default refuses it):
+# --plan reads a file of the project (relative to this folder), --plan-run a file an ended run left
+worca --project /path/to/your/project --plan plans/billing-page.md --workflow auto
+worca --project /path/to/your/project --plan-run 3f2a9c1e:plans/billing-page.md --workflow auto --prompt "and add the tests"
+
 # let worca pick the workflow for the task (Auto), review the proposal first
 worca --project /path/to/your/project --prompt "Add a /search endpoint" --workflow auto
 
 # Auto run with no proposal and no questions (loop-budget, recovery, cost and error pauses still apply; add --yes when nothing can answer them, e.g. in CI)
 worca --project /path/to/your/project --prompt "Add a /search endpoint" --workflow auto --no-human
 
+# review a PR with none of the checkout's Claude Code settings, hooks or MCP servers loaded (Claude only)
+worca --project /path/to/repo --prompt "Review this PR" --workflow wf_auto_pr_review --no-human --yes --no-checkout-settings
+
+# post a review verdict on a pull request
+worca pr post --pr https://github.com/you/your-repo/pull/12 --run <id> --dry-run
+worca pr post --pr https://github.com/you/your-repo/pull/12 --verdict verdict.json [--head <sha>] [--json]
+worca pr post --verdict verdict.json --dry-run
+
 # run on another default engine (beta: codex, copilot, cursor, gemini, goose, opencode, qwen); a step whose saved pick names a harness still runs there
 worca --project /path/to/your/project --prompt "Add a /search endpoint" --engine codex
 
 # pick the run's guardrail set (default: Normal on a new install; every engine but Claude needs permissive or --allow-unguarded-engine)
 worca --project /path/to/your/project --prompt "Add a /search endpoint" --engine codex --guardrails permissive
+
+# Strict plus the read scope: the agents' file tools read only the run's folders (Claude only; docs/guardrails.md)
+worca --project /path/to/your/project --prompt "Review the open change" --guardrails confined
 
 # register a project: the current folder, or a clone into the projects folder
 worca add
@@ -36,6 +52,7 @@ worca resume <pipelineId>
 worca runs
 worca runs --status paused
 worca runs <pipelineId>    # one run in detail (any unique prefix; --json for machines)
+# a paused run says why in the app's words, "paused (cost limit)"; --json keeps the code (cost_pipeline)
 
 # read a run's live log from the terminal; -f follows (Ctrl-C detaches, the run continues)
 worca logs <pipelineId>
@@ -96,10 +113,25 @@ worca flags on smartRunNaming   # a Labs feature, off by default
 - The project registry: `add`, `list` and `remove`. These are top-level, so it's `worca list`, not
   `worca projects list`.
 - The rest: `ui`, `run --preset`, `resume`, `runs`, `logs`, `stop`, `pause`, `schedule`, `workflow`, `script`,
-  `plugin`, `marketplace`, `models`, `config`, `flags`, `metrics`, `policy`, `memory team`, `container`, `broker`,
-  `proxy`, `exec-env`, `e2b`, `secrets`, `setup`, `extension`, `readiness`, `doctor` and `version`.
+  `plugin`, `marketplace`, `pr`, `models`, `config`, `flags`, `metrics`, `policy`, `memory`, `hindsight`,
+  `container`, `broker`, `proxy`, `exec-env`, `e2b`, `secrets`, `setup`, `extension`, `readiness`, `doctor` and `version`.
+- `memory` prints the lines every agent gets at its start, for this project and for all projects. `memory forget <id>` takes a
+  line out and `memory back <id>` brings it back; `--everywhere` means the list for all projects. See
+  [Memory](memory.md#from-the-command-line).
+- `hindsight` scans this project's finished runs and updates its memory. `--scan-runs 10|20|50|100` says how many; without
+  it you are asked, and `--yes` asks nothing. It exits 0 also when nothing is new, 1 when a scan is running already. To
+  repeat it: `worca --workflow wf_hindsight --every "mon 09:00" --scan-runs 50`. See [Hindsight](memory.md#hindsight).
+- `worca pr post` posts a review verdict on a pull request. `--pr` is a GitHub or
+  Azure DevOps PR URL, `--head` the commit that was reviewed, `--run` takes the verdict a run wrote and `--verdict`
+  a JSON file instead. `--dry-run` prints what would be posted and posts nothing, and `--json` prints the result for
+  machines. The verdict file is untrusted input: one JSON object of at most 1 MiB, a summary up to 20000
+  characters, up to 200 issues, each title and location up to 300 and each detail up to 8000. It needs a token:
+  `GH_TOKEN` or `GITHUB_TOKEN` (or Worca's split or App variables) for GitHub, `WORCA_ADO_*` or
+  `AZURE_DEVOPS_EXT_PAT` for Azure DevOps, and `gh` on the PATH for GitHub. It needs no model credential, no
+  checkout and no running server. See [PR review](pr-review.md).
 - `worca container up --hardened` starts the [Hardened box](hardened-box.md), and `worca container status`
-  then prints its posture report.
+  then prints its posture report. `container` and `readiness` take a value as `--option value` or `--option=value`. A
+  switch such as `--hardened` takes none.
 - `exec-env spec` shows, sets or clears a project's environment spec. See
   [Project environment spec](environment-spec.md).
 - `exec-env list|status|build` lists the execution environments, shows a project's builds as the running server sees
@@ -108,7 +140,7 @@ worca flags on smartRunNaming   # a Labs feature, off by default
 - `e2b sweep` removes this instance's orphan E2B sandboxes. See [E2B](e2b.md#cleaning-up-orphan-sandboxes).
 - `container build` builds the box image from the projects' environment specs. See
   [Building the box image](environment-spec.md#building-the-box-image).
-- The secret vault (the `secretVault` flag): `worca secrets status` names the OS key store that would hold the
+- The secret vault: `worca secrets status` names the OS key store that would hold the
   vault key (macOS Keychain, Windows Credential Manager, Secret Service or Windows DPAPI on WSL2), its state
   (ready, locked or unavailable) and whether the vault can be read. It always exits 0 and never writes.
   `worca secrets reset` moves an unreadable vault aside (`worca-vault.enc.unreadable-…`) so a new one can
@@ -133,6 +165,9 @@ For scripts and CI wrappers, `worca` exits with:
 - `2` on a usage error.
 - `3` on any pause under `--yes`. The run parked itself (auth, quota, a usage or cost limit, retries used up, a
   step error) and nobody is attached to resume it.
+
+`worca pr post` exits 0 when the review is posted, already there or a dry run printed, 1 when it was not posted (the pull request or its reviews could not be read, the host refused it, or the run wrote no review), 2 on a usage error or an invalid verdict file, and 3 when the pull request is closed or its head moved on. `--key` tells two reviews of one head apart (default: the `--run` id, else a hash of the `--verdict` file) and `--as` names the login Worca posts as when it cannot be read from the host.
+
 
 Nothing is thrown away on a pause. The cause is printed with the pause block on stdout, and
 `worca resume <pipelineId>` picks the run up where it stopped, on the model it was started with (`--model`, or the

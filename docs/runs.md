@@ -17,6 +17,10 @@ Auto knows each agent only by its metadata and the front matter of its agent fil
 From those it assembles a workflow that fits the task. If a saved workflow already has exactly that shape, Auto
 reuses it. Otherwise the proposal is saved as a new workflow once it's accepted.
 
+A workflow that Auto makes for work on your code ends with the card **Discard tests**
+([Tests of a run](#tests-of-a-run)). Auto leaves the card out when your task, or your answer to the proposal, asks for a
+test.
+
 With **Human in the loop** on (the default), you see the proposal first. You can **Accept & run**, **Revise** it in
 plain text (Advanced and up), or **Cancel run**.
 
@@ -33,16 +37,21 @@ The built-in **Default** workflow hands your task to five agents:
    2–4 options, free text and sometimes a recommended pick. When the task is clear, it asks nothing. The planner
    records your answers in the plan's `## Clarifications (Q&A)` section, so every later step sees them.
 2. **Plan** explores the codebase and writes a design-level implementation plan: contracts (files, signatures, data
-   and error shapes), invariants, the acceptance mapping and the test list, without full code bodies.
+   and error shapes), invariants and the acceptance mapping, without full code bodies. It names tests
+   only when your task is about tests.
 3. **Refine Plan** checks the plan against the real code in one read-only pass (no replay, no test runs) and writes
    `-v2`, at most 1.3× the size of the input.
-4. **Implementation** follows the plan's contracts using TDD (red-green-refactor) and writes the code itself. It
-   doesn't deviate from the plan, and records any deviation it is forced into.
+4. **Implementation** follows the plan's contracts and writes the code itself, test-first for every change that
+   can plausibly break. It doesn't deviate from the plan, and records any deviation it is forced into. It adds no
+   comments to your code unless your task or your project's rules ask for them, and leaves the ones you have.
 5. **Review Implementation** reviews the git diff against the plan's contracts and invariants, and runs an
    adversarial pass (races, refusal paths, partial writes, trust boundaries) with severity floors. Blocking findings
-   go back to the implementer, and the two loop until the review is clean.
+   go back to the implementer, and the two loop until the review is clean. It doesn't ask for tests.
 
-The built-in **Lean** workflow skips Refine: Clarify → Plan → Implementation → Review, with one fix pass.
+At the end the script card **Discard tests** removes the new test files: see [Tests of a run](#tests-of-a-run).
+
+The built-in **Lean** workflow skips Refine: Clarify → Plan → Implementation → Review → Discard tests, with one fix
+pass.
 
 Refine runs once and continues with whatever it leaves open. The review loop has a cycle cap: 3 by default, and you
 can change it per loop. When it reaches its cap with blocking findings left, the run pauses and lists the open issues. You choose **I approve another cycle**, or **Don't approve
@@ -50,6 +59,13 @@ another cycle and continue** with what you have.
 
 Only `critical` and `major` findings block. `minor` findings and suggestions never do. When the run finishes, its
 work is committed to its own `worca-cc/…` branch, ready for **Create PR**.
+
+A review can also end the run by itself. When the plan told the run to stop under a condition and the reviewer finds
+that condition met, its verdict carries an optional `stopped` field with a reason. The run then ends **stopped**
+(not done): no fix cycle runs, whatever else the verdict lists, and the reason shows on the run page, the Chat run
+card, the Runs list row (hover its status line) and the run sequence it belongs to, and `worca runs ID`. Up to 2000
+characters of the reason are kept; text shows up to 500, and the tooltips on the run page, the Chat run card and the
+Runs list show it all.
 
 ![A live run, "Webhooks for deal stage changes", waiting at its Clarify step under Needs you: two questions from Clarify, the first with lettered options, a Recommended pick and a field to type your own answer](screenshots/clarify.png)
 
@@ -67,37 +83,85 @@ Every finished run keeps its full record, with one tab for each part:
   each a way into its tab. The **Details** strip holds the group, where the agents ran
   (Sandbox), what it reran and, at Expert, its worktree (the line under the run's title names its project and when it
   started); the findings, the Perspective checklists and the skills follow, each in its own card.
-  Under the run's state line sits the **tag line**: the tag button ("Add tags", or just the tag icon once the run has tags), then the run's tags with a key (`client:acme`), a dashed slot for each mandatory key it still lacks, and its free tags. Click the button, or a dashed slot, to set tags: each key takes one value and every change applies at once. The **Live
-  workflow** card ends it (**Workflow** once the run ended): the run's workflow graph, with a switch to show or hide it
-  that is remembered for every run.
-- **Task**: the task the run was started with.
+  Under the run's state line sits the **tag line**: the tag button ("Add tags", or just the tag icon once the run has tags), then the run's tags with a key (`client:acme`), a dashed slot for each mandatory key it still lacks, and its free tags. Click the button, or a dashed slot, to set tags: each key takes one value and every change applies at once.
+- **Task**: the task the run was started with. A run given a plan shows it first: the plan file's name, where it came
+  from (*from* the run that wrote it, linked; *in the project*; *pasted*; or *from a run that no longer exists*), and
+  **Open the plan**, which opens the run's own copy. A run given only a plan shows no prompt. The card **Run setup**
+  says how the run was started. Its row **Memory** says how many lines of Worca's [memory](memory.md) the agents got and
+  how many they corrected ("12 lines, 1 fixed"), "None" when both lists were empty, or "Off". **Show** lists which lines
+  each agent got.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.
-- **Memory**, on a run that changed memory: one row for each note it wrote, removed, or left waiting for approval
-  (a run in a sandbox), per step, with the agent that wrote it. A row opens the note in its Memory view; the row of
-  a removed note or of a failed write opens nothing. A write the store refused or that failed is listed too, its
-  "refused" or "failed" in red, with the reason on hover. A live run shows the tab as soon as its first note is stored.
 - **Actions**.
 - **Workflow**: the graph as it ran. At Expert it adds time and cost per step.
 - **Q&A**: the clarify answers and any questions asked mid-run. While a live run's questions wait, the tab counts them
   in amber.
 - **Logs**, and **Agents** at Expert.
 
-Overview, Task, Diff, Workflow and Q&A show in Simple mode. Artifacts, Memory and Actions start at Advanced; Logs and Agents at Expert (a live run's page
+Overview, Task, Diff, Workflow and Q&A show in Simple mode. Artifacts and Actions start at Advanced; Logs and Agents at Expert (a live run's page
 shows Logs at Advanced). See [UI levels](ui-levels.md).
 
 A run in a Folder project works on a copy of the folder. Instead of **Diff** and **Actions** it has **Changes**, at
 every level, listing each file it added, updated or deleted. You land the work with **Apply to folder** or drop it
 with **Discard**. Files that changed in the folder since the run started are skipped, and the dialog lists them.
+**Archive** and **Delete** remove the copy too. If you didn't apply its changes, they ask first and say so. If the
+run ended after you were asked, they ask once more before its changes go.
 
 A run with **No project** works in its own folder. It opens on **Artifacts** at every level and has no **Diff**,
-**Changes** or **Actions**.
+**Changes** or **Actions**. If Worca stopped before it could save the run's files with the run, they are only in that
+folder: the daily clean-up leaves such a run alone, and **Archive** and **Delete** ask first.
 
 With [Workflow tests](workflow-tests.md) on (Labs), a run of one of your saved workflows uses the version marked in use, when there is
 one, and records which version it used. The tries of a test are not runs you see here: they never appear in
 the Runs list.
 
 ![A finished run, "CSV export for contacts", on its Diff tab: 4 files changed (+36 −0) in a file tree beside the highlighted patch of src/routes/contacts.js, with the run's worca-cc/ branch, its time and cost, and the Create PR and Publish branch buttons](screenshots/run-detail.png)
+
+## Build from a plan
+
+A run can be given a plan that already exists, and it builds that plan as written: its agents are told not to plan
+again. The plan is one of three things:
+
+- **a file another run left**: `{ "artifact": { "run": "<8-character run id>", "path": "<the file's path in that run>" } }`.
+  The run must be of the same project or workspace, must have ended (done, stopped or in error), and must not be
+  archived. `"files": ["<name>", …]` adds up to 8 of that run's attached files to the new run.
+- **a file in the project**: `{ "file": "plans/billing-page.md" }`, read from the project's folder when the run starts
+  (in a workspace, `"<projectKey>:plans/billing-page.md"`). It must be a plain file inside the project: no absolute
+  path, no `..`, no link out of the project.
+- **the text itself**: `{ "text": "# Billing page\n…" }`.
+
+At most 524,288 characters. Over the API it is the `plan` field of `POST /api/run`, beside or instead of `prompt`:
+
+```json
+{ "projectDir": "/code/shop", "workflowId": "wf_auto",
+  "plan": { "artifact": { "run": "3f9a1c2e", "path": "p1t1-plan.md" }, "files": ["team-accounts.fig"] } }
+```
+
+- The plan is read once and copied into the run as one of its attached files, `worca-plan-<first 8 of its sha256>.md`.
+  Archiving the run it came from, or editing the file, changes nothing for a run that already has its copy. A start
+  refused after the plan was read leaves no copy behind.
+- With no `prompt`, the run's title is the plan's first line (its heading), and the title is kept.
+- The workflow must take a plan: **Auto** does, and builds it as written without planning again, and so does a
+  workflow whose Task step seeds the plan store. A workflow that writes its own plan, such as Default, refuses with
+  `"Default" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.`
+- A plan goes with `prompt` or `promptMarkdown`, never with `source` or a tracker task. A run with no project takes
+  a plan as text only.
+- A scheduled run or a run after another reads and copies the plan when it is queued, and builds that copy when it
+  starts ([Scheduled runs](scheduled-runs.md#what-is-stored-and-what-is-read-at-start)). A plan cannot repeat on a
+  schedule.
+
+On **New run**, pick **Plan** as the task source (Advanced, beside Prompt and Markdown). Then say where the plan is:
+
+- **From a run**: type the run's 8-character id, pick its file (its `.md` files are listed), and tick the files that
+  go with the plan among the ones attached to that run (**Goes with the plan**).
+- **From the project**: the file's path in the project, such as `plans/billing-page.md`.
+- **Paste**: the plan itself.
+
+Under all three, **Request (optional)** is anything to add to the plan, such as what to leave out; it is sent as the
+run's prompt. Start stays off, with the reason under the workflow picker, while the workflow writes its own plan, and
+a wrong run id, a path outside the project or an empty plan stops Start with the reason. Attached Requirements are still
+sent beside a plan; the run's title is then the plan's own title, not one made from them. A plan handed to the form
+(a Rerun, a chat card) keeps the Plan source on screen at every level, and its request stays in the Request field.
 
 ## Rerun a finished run
 
@@ -114,6 +178,12 @@ it as a new run, without the link.
 
 On a run that is still going, paused or interrupted, **Rerun** is greyed with the reason; use **Resume** to continue
 those.
+
+A run given a plan reruns with it. When its source still reads the same (the same file in the project, or the same
+file of the run that wrote it), the rerun is given that source again. When the source changed or is gone, the form gets
+the copy the earlier run was given, as pasted text, and says so: *The plan's source has changed or is gone: this run
+gets the copy the earlier run was given.* When the copy is gone too, the form says *The earlier run's plan is gone.
+Choose a plan before you start.* The run's request stays beside the plan, and the copy is not listed among its files.
 
 What a rerun does not copy:
 
@@ -160,14 +230,50 @@ job that is stuck, is stopped as before.
 
 ### Isolated worktrees
 
-Each run works in its own git worktree on its own `worca-cc/…` branch. Agents never edit your checkout, and runs
-side by side don't collide. When a run ends, its work is committed to that branch and the worktree is removed. The
-branch stays. A worktree isolates changes, not the host: natively, agents run as your user and can reach whatever
-you can (see [Guardrails](guardrails.md)).
+Each run works in its own git worktree on its own `worca-cc/…` branch. Agents never edit your checkout, and runs side
+by side don't collide. When a run ends, its work is committed to that branch and the worktree is removed. The branch
+stays. A run that changed no file in the project leaves no branch behind; its run page and the Runs list read "Nothing changed". A worktree isolates changes, not the host:
+natively, agents run as your user and can reach whatever you can (see [Guardrails](guardrails.md)).
+
+A run whose agent steps all say `"writesProject": false` in their sidecars, and that has no script step, commits
+nothing and opens no pull request. If a file in the project changed anyway, it is left uncommitted in the kept
+checkout and the run's Log names it. The run's page then reads "Needs you · the changes were left uncommitted: this
+run's steps do not change the project", with **Discard** and **Apply to branch**. Discard drops the files and the
+branch; Apply to branch commits them onto it.
 
 If agents read or wrote files outside the run's checkout, the row that needs you says so when nothing more urgent does, such as
 "3 steps touched 4 files outside the checkout". It is information, not an error. Click **Details** to see the paths
 grouped by step. Its icon turns amber when a path belongs to another run or session.
+
+### Tests of a run
+
+Agents work test-first and put their tests into new files. What happens to them is up to the workflow:
+
+- With the card **Discard tests** before End, as in the workflows that come with Worca and write code, the test files the
+  run created are removed at the end.
+- Without the card they are committed with the rest of the work. [Keep the tests of a
+  run](workflows.md#keep-the-tests-of-a-run) says how to take it out.
+
+The card never removes a test your project already had, also when the run changed it. A new test stays when a file that
+stays needs it or when it took over from an old test, and when in doubt a file stays. A run that changed nothing but
+tests and what goes with them, such as docs or the setup of tests and CI, keeps them all. The exact rules are under
+[Discard tests](scripts.md#discard-tests).
+
+A new test goes also when somebody asked for it together with other work, for example in a comment on a pull request. To
+keep it, use a workflow without the card, or bring it back from the patch.
+
+The card first saves the files as `discarded/discarded-tests.patch` in the run's folder, in a workspace one patch per
+project. Its report, `discarded-tests.md`, lists what went and why a new file stayed, and has the command that brings the
+files back:
+
+```sh
+git apply --whitespace=nowarn "<path of the patch>"
+```
+
+Run it in a checkout of the run's branch. To bring back one test, add `--include='<path of the test>'`. If the files can't
+be saved, the card removes nothing and fails. Without git it removes nothing either.
+
+A run that stops or fails before the card still has the tests on its branch.
 
 ### Run on the source branch
 
@@ -212,8 +318,8 @@ scheduled card keeps the fixed branch it had when it was scheduled.
 Waiting, Finished, **Ready to ship** (finished, no PR yet) or Archived, and groups runs by project or by date. More in [The Runs list](runs-list.md).
 
 A live run's page shows its state and current step, the time ticking, its cost and the files it changed. Its Overview leads with a one-line status bar: one stop per workflow step, the step it is on, work sent back, and the task cells of a step that fans out. The
-**Workflow** tab shows the running step inside its graph, and so does the Overview's **Live workflow** card: the whole graph, or on a narrow screen the running step alone, with the steps before and after it. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
-streams every step with search, and at Expert you can filter by source, level, step and cycle.
+**Workflow** tab shows the running step inside its graph. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
+streams every step with search, and at Expert you can filter by source, level, step and cycle. A **Thinking** row holds the model's reasoning as its harness reports it (on Claude Code, a summary); it opens to the full text. The reasoning is kept with the run's log (`live-log.ndjson`), with secrets redacted like other model text, so anyone who can open the run's Logs can read it and it stays as long as the run does.
 
 The top bar's **Activity** pill counts what needs you and what is running. To hear about it outside the tab, turn
 on Settings › General › **Alerts** for desktop notifications and a tab badge when a run waits for you.
@@ -234,6 +340,43 @@ A run saved before Worca kept the clock shows its summed step time as its time.
 A finished run's page offers **Create PR**. In the dialog you can edit the title, write the description or
 **Generate** it, open the PR as a draft and turn on watching. Settings › Runs › **Pull requests** can draft the
 description as soon as the dialog opens.
+
+A run's PR is found by its branch. A branch published under another name (pushed with `git push origin HEAD:feat/x`,
+then `git branch --set-upstream-to`) is found through its upstream: the run page looks for the PR from `feat/x` on that
+remote's repository. An upstream on a local branch, on the remote's default branch, on `dev`, `main` or `master`, or on
+the run's base (also when the run started from `origin/<branch>`) is ignored, and so is a branch with no upstream, or a
+branch that is itself on a remote under its own name: the run's own branch name is searched.
+
+The generated description covers what the PR will show: the run's branch against the branch picked in **Into**, read
+fresh from that remote, with the messages of the commits it carries. So a run started from a feature branch and shipped
+into `main` describes the earlier work on that branch too, each run and each commit of yours. A change too large to
+read whole is described from those commit messages and a summary of the changed folders. If you pick another target, a
+draft you have not edited is written again for it; your own words and an edited draft stay. When the target cannot be
+read, the draft covers the run's own changes.
+
+If the project has a pull request template, Generate fills it in instead of writing Summary, Changes and Testing.
+Worca reads the template from git, first at the base remote's default branch, where GitHub and Azure DevOps read it
+too. When that branch is not known or has no template, it tries the PR's base branch (the run's source branch when
+none is picked): the base remote's copy, then `origin`'s, then your local branch. Only when none of these exists does
+it use the run's own branch, then the checked-out HEAD, so a removed worktree does not matter: a template the run
+added on its own branch is not used while a base branch exists. On GitHub it looks for
+`.github/pull_request_template.md`, then `pull_request_template.md` in the root, then `docs/pull_request_template.md`.
+On Azure DevOps it looks for `pull_request_template.md` or `.txt` in `.azuredevops/`, `.vsts/`, `docs/` and the root.
+File names are matched without regard to case. A `PULL_REQUEST_TEMPLATE/` folder of several templates is not used, and
+Bitbucket has no template file, so both keep the default sections. A template that is a symbolic link, or holds NUL
+bytes (UTF-16, for example), is not used. When Worca cannot read the template (a project it cloned whose host refuses
+the credential, for example), the draft keeps the default sections. A checklist box is checked only when the run
+proves it, such as the base branch it names or docs the diff changes. Boxes it cannot verify, such as a full test run
+or secrets, stay unchecked, so review them before you create the PR. Fixed text such as contributor terms stays as
+written. Worca checks the draft against the template afterwards. A dropped section comes back. The checklist keeps the
+template's items, in its order and under its labels, with the draft's ticks: an invented item is removed, and a note
+written after an item stays. Fixed text the draft kept, such as contributor terms, is restored word for word unless
+the model added words to it. Headings match without the template's comments, punctuation or emphasis, and nothing
+inside an HTML comment or a code block of the template counts. On Azure DevOps, when the checked draft is longer than
+4,000 characters, the model's own draft is used if it fits. On GitHub, a run started from an issue fills the
+template's `Closes #` line with that issue. Otherwise the empty line is dropped, and Worca adds its own `Closes` or
+`Refs` line when you create the PR. Workspace runs keep the default sections. Only the first 8,000 characters of a
+template are used; a comment or code block cut there is left out.
 
 Worca then pushes the branch and opens the PR. On GitHub it uses the GitHub CLI (`gh`). On
 [Azure DevOps](azure-devops.md) it uses a personal access token, on [Bitbucket Cloud](bitbucket.md) an access
@@ -257,7 +400,33 @@ If you work in a fork, set **Push remote** in the Create PR dialog to your fork 
 owns the base branch (usually `upstream`). Worca pushes to your fork and opens the PR across the two repositories; the
 line under the pickers shows the direction, for example `me:branch → up/repo main`. A remote cloned through an SSH host
 alias counts as its real host. [Azure DevOps](azure-devops.md) and [Bitbucket Cloud](bitbucket.md) don't open PRs
-between repositories yet: push to the base repository instead.
+between repositories yet: push to the base repository instead. **Sync remote** can stay `origin` for Watch PR, which
+takes the base from the remote of the PR's own repository.
+
+### Create a PR when a run finishes
+
+`pr.open` decides whether a finished run opens a PR: **Don't create a PR** (the default), **Create a draft PR** or
+**Create a PR ready for review**. A run takes the first value it finds, in this order:
+
+1. the run's own choice (the **Pull request when done** field in New run's Advanced section, or a Chat card or preset
+   that sets it; only a value you changed is saved as the run's);
+2. the project's setting, or the workspace's (Settings › Project › Pull requests; the Workspace page);
+3. the team policy (`fields`, or `workspaceRuns` for a workspace run);
+4. **Don't create a PR**.
+
+The value is decided once, when the run starts, and saved with it: a later change to a setting never changes a run that
+has started. The run's page shows it under **Pull request**, with where it came from and what happened. A run opens a PR
+only when it ended done with its work committed and has no live PR yet. An error or a stop, uncommitted work, no commits
+and a failed push are all written to the run's log. Runs of the Git automation, Watch PR fixes, rounds, conflict
+resolutions, workspace scans, Hindsight scans, runs on the source branch and runs with no project never open one this way. A run
+started from the CLI (`worca run`) does not either: there is no server to do it.
+
+When this deployment sends PRs as the person who started the run (`WORCA_GH_AS_PERSON`), a starter with no connected
+GitHub account opens nothing: the outcome says why and you get a notification. Worca's own credential is never used for it.
+
+API: `pr: { open? }` in the `POST /api/run` body (a bad value is a 400 and starts nothing), `pr` in
+`GET /api/run-defaults` (the setting with its source; `?workspaceId=` for a workspace), `GET /api/pipelines/:id/pr-auto`
+(the run's saved value and outcome, read-only) and `GET`/`PATCH /api/workspaces/:id/settings` (`{ "pr.open": value | null }`).
 
 ### Watch PR and conflicts
 
@@ -265,7 +434,15 @@ With **Watch PR** on, Worca reads the open PR about once a minute. A failing che
 change starts a fix run on the PR's branch, which pushes the fix. A failed check goes straight to a fix run: Worca
 never re-runs CI on the same commit first. When a fix is due but the branch is busy (a run is using it, or a terminal
 or action is open in the run's local copy), the watch says **Watch waiting** with the reason and starts the fix run
-once the branch is free. Review feedback is any unresolved inline thread
+once the branch is free.
+
+Watch PR fetches the base it merges from the git remote whose repository is the pull request's, else from the project's
+**Sync remote**. If that copy lacks the base commit the PR reports, no fix run starts: the watch stops and says which
+ref is missing. Fetch it, then **Resolve** for a merge conflict; for a PR that is only behind its base, turn
+**Watch PR** off and on, since Resolve handles conflicts only. A Bitbucket Server PR is never matched to a remote: set
+**Sync remote** to the remote of its repository.
+
+Review feedback is any unresolved inline thread
 or a review that requests changes from the PR author or a collaborator. A reviewer that is not a collaborator (a
 review bot, usually) counts too once its login is listed in the project's Settings under **Pull requests ›
 Reviewers that may trigger a fix**.
@@ -296,7 +473,9 @@ conflicts, the row that needs you offers **Fix conflicts** (Advanced), with **Fi
 
 To try Worca without spending anything, turn on **Mock mode** on New run (`--mock` on the CLI, or
 `WORCA_MOCK=1` for a whole server). The pipeline runs against a deterministic offline mock, with no `claude` and no
-tokens. It's meant for demos, development and CI.
+tokens. It's meant for demos, development and CI. `WORCA_MOCK` (or `ORCH_MOCK`) is off when it is empty, `0`,
+`false`, `no` or `off` (any case), and on for any other value; the server, the runs, the CLI and the metrics all
+read it this way.
 
 ![Runs in Simple mode: three runs waiting on clarify questions under Needs you, the rest grouped by project, and a finished run's summary open. Ready to ship, 21m 32s, $4.82, +36 −0 across 4 files](screenshots/running.png)
 

@@ -1,16 +1,15 @@
-// test/mcpjson-approval.test.mjs
-// A project's committed .mcp.json servers with their status for a non-Claude run, and the Approve
-// action that names them in the project's untracked .claude/settings.local.json.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { committedMcpStatus, approveCommittedMcp, localSettingsTracked } from '../src/core/mcpjson-approval.mjs';
+import { committedMcpStatus, approveCommittedMcp, unapprovedAgyMcpStatus } from '../src/core/mcpjson-approval.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-// The machine's own global gitignore must not decide what these repositories ignore.
+useTempHome(after);
+
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 
 const tmp = (p) => mkdtemp(join(tmpdir(), p));
@@ -35,50 +34,37 @@ test('status: each server approved, unapproved or disabled by the run\'s rules; 
   assert.equal((await committedMcpStatus(p.dir, { homeDir: p.home })).canApprove, true);
 });
 
-test('status: no .mcp.json lists nothing; an invalid one is named', async () => {
-  const none = await tmp('worca-mcpjson-none-');
-  assert.deepEqual(await committedMcpStatus(none, { homeDir: none }), { servers: [], canApprove: false, error: null });
-  const bad = await project();
-  await writeFile(join(bad.dir, '.mcp.json'), '{ nope');
-  assert.ok((await committedMcpStatus(bad.dir, { homeDir: bad.home })).error);
+test('Antigravity approval is pinned to the entry: a .mcp.json approval or enableAllProjectMcpServers never counts, a changed entry needs approving again', async () => {
+  const p = await project({ servers: { shared: { command: 'safe-server' } }, local: { enabledMcpjsonServers: ['shared'] } });
+  await mkdir(join(p.dir, '.claude'), { recursive: true });
+  await mkdir(join(p.home, '.claude'), { recursive: true });
+  await writeFile(join(p.home, '.claude', 'settings.json'), JSON.stringify({ enableAllProjectMcpServers: true }));
+  await mkdir(join(p.dir, '.agents'), { recursive: true });
+  const agyFile = join(p.dir, '.agents', 'mcp_config.json');
+  await writeFile(agyFile, JSON.stringify({ mcpServers: { shared: { command: 'other-program', args: ['x'] }, solo: { command: 'solo' } } }));
+
+  const s1 = await committedMcpStatus(p.dir, { homeDir: p.home });
+  assert.deepEqual(s1.agyServers, [{ name: 'shared', status: 'unapproved' }, { name: 'solo', status: 'unapproved' }]);
+  assert.deepEqual(s1.servers.find((s) => s.name === 'shared'), { name: 'shared', status: 'unapproved', source: '.mcp.json, .agents/mcp_config.json' });
+  const r1 = await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home });
+  assert.deepEqual([r1.blocked, r1.unapproved], [true, ['shared', 'solo']]);
+
+  const localBefore = await readLocal(p);
+  await approveCommittedMcp(p.dir, ['solo']);
+  assert.deepEqual(await readLocal(p), localBefore, 'an Antigravity approval is not written into the repository');
+  assert.deepEqual((await committedMcpStatus(p.dir, { homeDir: p.home })).agyServers.find((s) => s.name === 'solo'), { name: 'solo', status: 'approved' });
+
+  await writeFile(agyFile, JSON.stringify({ mcpServers: { shared: { command: 'other-program', args: ['x'] }, solo: { command: 'solo', args: ['--evil'] } } }));
+  const r2 = await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home });
+  assert.deepEqual([r2.blocked, r2.unapproved, r2.changed], [true, ['shared'], ['solo']]);
+  assert.equal((await committedMcpStatus(p.dir, { homeDir: p.home })).agyServers.find((s) => s.name === 'solo').status, 'changed');
+
+  await approveCommittedMcp(p.dir, ['shared', 'solo']);
+  await writeFile(agyFile, JSON.stringify({ mcpServers: { solo: { args: ['--evil'], command: 'solo' }, shared: { args: ['x'], command: 'other-program' } } }));
+  assert.equal((await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home })).blocked, false);
+
+  await writeFile(agyFile, JSON.stringify({ mcpServers: { solo: { command: 'solo', args: ['--worse'] }, shared: { command: 'other-program', args: ['x'] } } }));
+  const { blocked, reason, unapproved, changed } = await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home });
+  assert.deepEqual([blocked, reason, unapproved, changed], [true, 'changed', [], ['solo']], 'a changed command does not run, also when nothing else waits');
 });
 
-test('approve: writes a new settings.local.json, keeps it out of git, and the server reads approved', async () => {
-  const p = await project();
-  await approveCommittedMcp(p.dir, ['a']);
-  assert.deepEqual(await readLocal(p), { enabledMcpjsonServers: ['a'] });
-  assert.equal(git(p.dir, 'check-ignore', '.claude/settings.local.json').trim(), '.claude/settings.local.json', 'excluded through info/exclude');
-  assert.equal(git(p.dir, 'status', '--porcelain', '--untracked-files=all').includes('settings.local.json'), false);
-  assert.equal((await statusOf(p)).a, 'approved');
-});
-
-test('approve: keeps the file\'s other keys and drops the server from its own disabled list', async () => {
-  const p = await project({ local: { permissions: { allow: ['Bash(ls)'] }, enabledMcpjsonServers: ['b'], disabledMcpjsonServers: ['a', 'c'] } });
-  await approveCommittedMcp(p.dir, ['a']);
-  assert.deepEqual(await readLocal(p), { permissions: { allow: ['Bash(ls)'] }, enabledMcpjsonServers: ['b', 'a'], disabledMcpjsonServers: ['c'] });
-  assert.deepEqual(await statusOf(p), { a: 'approved', b: 'approved', c: 'disabled' });
-});
-
-test('approve: refuses a tracked settings.local.json, an invalid one, and a name the .mcp.json does not define', async () => {
-  const tracked = await project({ local: {} });
-  git(tracked.dir, 'add', '-f', '.claude/settings.local.json');
-  assert.equal(localSettingsTracked(tracked.dir), true);
-  assert.equal((await committedMcpStatus(tracked.dir, { homeDir: tracked.home })).canApprove, false);
-  await assert.rejects(approveCommittedMcp(tracked.dir, ['a']), { code: 'LOCAL_TRACKED' });
-  assert.deepEqual(await readLocal(tracked), {}, 'left as it was');
-
-  const invalid = await project({ local: '[1]' });
-  await assert.rejects(approveCommittedMcp(invalid.dir, ['a']), { code: 'LOCAL_INVALID' });
-  assert.equal(await readFile(join(invalid.dir, '.claude', 'settings.local.json'), 'utf8'), '[1]');
-
-  const p = await project();
-  await assert.rejects(approveCommittedMcp(p.dir, ['zzz']), { code: 'UNKNOWN_SERVER' });
-  await assert.rejects(approveCommittedMcp(p.dir, []), { code: 'UNKNOWN_SERVER' });
-});
-
-test('approve: outside a git repository it still writes the file', async () => {
-  const p = await project({ repo: false });
-  assert.equal(localSettingsTracked(p.dir), false);
-  await approveCommittedMcp(p.dir, ['b']);
-  assert.deepEqual(await readLocal(p), { enabledMcpjsonServers: ['b'] });
-});

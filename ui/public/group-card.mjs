@@ -1,0 +1,102 @@
+import { syncActions } from './run-status-card.mjs';
+import { paintRunsLine, watchRunsLine } from './runs-line.mjs';
+import { paintStatusDot } from './status-dot.mjs';
+import { h as el, setText, setHidden } from './dom.mjs';
+
+const MODEL_VERBS = new Set(['answer', 'resume', 'start-now', 'cancel', 'retry', 'report']);
+const MARK = Object.freeze({
+  asks: { state: 'needs-you', dot: 'ask', symbol: 'question', word: 'Asks you' },
+  failed: { state: 'failed', dot: 'red', symbol: 'alert', word: 'Failed' },
+  stopped: { state: 'stopped', dot: 'dark-grey', word: 'Stopped' },
+  paused: { state: 'paused', dot: 'dark-grey', word: 'Paused' },
+  done: { state: 'ready', dot: 'green', word: 'Ready' },
+  review: { state: 'in-review', dot: 'green', word: 'In review' },
+  merged: { state: 'merged', dot: 'violet', word: 'Merged' },
+});
+
+export function buildGroupCard(doc) {
+  const card = el(doc, 'section', 'gcard');
+  const body = el(doc, 'div', 'gcard-body');
+  const head = el(doc, 'div', 'gcard-head');
+  const what = el(doc, 'div', 'gcard-what');
+  const hl = el(doc, 'div', 'gcard-hl');
+  hl.append(el(doc, 'h2', 'gcard-title'), el(doc, 'span', 'gcard-sub'));
+  what.append(hl, el(doc, 'p', 'gcard-help'));
+  const stats = el(doc, 'div', 'gcard-stats');
+  for (const [k, label] of [['time', 'Time'], ['cost', 'Cost']]) {
+    const s = el(doc, 'div', 'gcard-stat');
+    s.dataset.stat = k;
+    s.append(el(doc, 'span', 'gcard-stat-v'), el(doc, 'span', 'gcard-stat-k', label));
+    stats.append(s);
+  }
+  head.append(what, stats);
+  body.append(head, el(doc, 'div', 'gcard-line'));
+  const act = el(doc, 'div', 'gcard-act');
+  act.hidden = true;
+  const text = el(doc, 'div', 'gcard-act-text');
+  const info = el(doc, 'div', 'gcard-act-info');
+  info.append(el(doc, 'div', 'gcard-act-title'), el(doc, 'div', 'gcard-act-help'), el(doc, 'div', 'gcard-act-why'));
+  text.append(el(doc, 'span', 'gcard-act-icon'), info);
+  const btns = el(doc, 'div', 'gcard-act-btns');
+  const slot = el(doc, 'span', 'rd-pr-slot');
+  slot.hidden = true;
+  slot.setAttribute('data-needs-git', '');
+  const headHost = el(doc, 'span', 'gcard-act-head');
+  headHost.append(slot);
+  btns.append(el(doc, 'span', 'gcard-act-model'), headHost);
+  act.append(text, btns);
+  const q = el(doc, 'div', 'gpage-question');
+  q.hidden = true;
+  card.append(body, act, q);
+  return card;
+}
+
+export function paintGroupCard(root, gc, opts = {}) {
+  const $ = (s) => root.querySelector(s);
+  setText($('.gcard-title'), gc.headline);
+  const sub = $('.gcard-sub');
+  setText(sub, gc.sub || '');
+  setHidden(sub, !gc.sub);
+  const help = $('.gcard-help');
+  setText(help, gc.help || '');
+  setHidden(help, !gc.help);
+  const stat = (k, v) => { const s = $(`.gcard-stat[data-stat="${k}"]`); setText(s.querySelector('.gcard-stat-v'), v || ''); setHidden(s, !v); };
+  stat('time', gc.time);
+  stat('cost', opts.cost);
+  setHidden($('.gcard-stats'), !gc.time && !opts.cost);
+  root.dataset.tone = gc.tone;
+  const lineHost = $('.gcard-line');
+  paintRunsLine(lineHost, gc.line);
+  if (!lineHost.__watch && lineHost.ownerDocument.defaultView) lineHost.__watch = watchRunsLine(lineHost);
+  const act = $('.gcard-act');
+  const a = gc.action;
+  setHidden(act, !a);
+  const modelHost = $('.gcard-act-model');
+  const headHost = $('.gcard-act-head');
+  const why = $('.gcard-act-why');
+  const whyText = (a && a.why) || '';
+  setText(why, whyText);
+  why.title = whyText;
+  setHidden(why, !whyText);
+  if (!a) {
+    syncActions(modelHost, { actions: [] }, { onAction: opts.onAction });
+    if (opts.paintHead && opts.head) opts.paintHead(headHost, $('.rd-pr-slot'), opts.head);
+    return;
+  }
+  const icon = $('.gcard-act-icon');
+  if (icon.dataset.tone !== a.icon) {
+    icon.dataset.tone = a.icon;
+    if (MARK[a.icon]) {
+      const dot = icon.ownerDocument.createElement('span');
+      paintStatusDot(dot, MARK[a.icon]);
+      icon.replaceChildren(dot);
+    } else icon.replaceChildren();
+  }
+  setText($('.gcard-act-title'), a.title || '');
+  const ah = $('.gcard-act-help');
+  setText(ah, a.help || '');
+  setHidden(ah, !a.help);
+  const verbs = a.verbs.filter((v) => MODEL_VERBS.has(v));
+  syncActions(modelHost, { actions: verbs }, { onAction: opts.onAction, labels: { ...a.labels, ...(opts.labels || {}) }, plain: opts.plain || [], skip: opts.skip || [], small: false });
+  if (opts.paintHead && opts.head) opts.paintHead(headHost, $('.rd-pr-slot'), opts.head);
+}

@@ -1,5 +1,3 @@
-// src/core/pr/codeberg.mjs
-// Codeberg pull requests: the Gitea family implementation in its Forgejo flavour, bound to the fixed host codeberg.org.
 import { makeFamilyPr, FLAVOUR } from './gitea-family.mjs';
 import { CODEBERG_HOST } from '../../shared/codeberg-remote.mjs';
 import { codebergAuthHeader, codebergConfigured } from '../codeberg-credentials.mjs';

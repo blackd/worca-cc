@@ -1,0 +1,129 @@
+import { groupHeadline } from './run-group-words.mjs';
+import { pauseWord } from './pause-words.mjs';
+import { doneStatusWord } from './ship-words.mjs';
+import { buildMembersOf, isGrowStop, memberRunNumber, sequenceStopHead } from './run-sequence-words.mjs';
+
+const SETTLED = new Set(['ready', 'in-review', 'merged']);
+const pauseRest = (reason) => pauseWord(reason, 'short').toLowerCase();
+
+const compact = (xs) => xs.filter((x) => typeof x === 'string' && x !== '');
+const waitsWord = (n) => `${n} run${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}`;
+const members = (row) => (row && Array.isArray(row.members) ? row.members : []);
+
+function prNumberOf(pr) {
+  if (!pr) return null;
+  if (Number.isInteger(pr.number)) return pr.number;
+  const m = /\/pull\/(\d+)|!(\d+)/.exec(String(pr.url || ''));
+  return m ? Number(m[1] || m[2]) : null;
+}
+
+export function groupPrNumber(row) {
+  if (!row || !row.model) return null;
+  const own = prNumberOf(row.model.pr);
+  if (own != null) return own;
+  const urls = new Map();
+  for (const mb of members(row)) {
+    const p = mb.model && mb.model.pr;
+    if (p && p.id !== 'closed' && !p.inBase && (row.model.state === 'merged' || p.id !== 'merged')) urls.set(p.url || `#${p.number}`, prNumberOf(p));
+  }
+  return urls.size === 1 ? [...urls.values()][0] : null;
+}
+
+function prCounts(row) {
+  const seen = new Set();
+  let open = 0;
+  let merged = 0;
+  for (const p of [row.model.pr, ...members(row).map((mb) => mb.model && mb.model.pr)]) {
+    if (!p || p.id === 'closed' || p.inBase) continue;
+    const k = p.url || `#${p.number}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const n = p.count > 1 ? p.count : 1;
+    if (p.id === 'merged') merged += n; else open += n;
+  }
+  return { open, merged };
+}
+
+function currentOf(row) {
+  const stop = row.stop;
+  if (stop && !isGrowStop(stop)) {
+    const at = members(row).find((mb) => !mb.plans && mb.position === stop.position);
+    if (at) return at;
+  }
+  return members(row).find((mb) => mb.model === (row.model && row.model.current)) || null;
+}
+
+function needsLine(row) {
+  const mb = members(row).find((x) => x.needs && x.model);
+  if (!mb) return null;
+  const m = mb.model;
+  if (m === row.model.current && !m.prNeeds) return null;
+  const who = mb.plans ? 'The planning run' : `Run ${memberRunNumber(row, mb) || members(row).indexOf(mb) + 1}`;
+  const rounds = mb.rounds && mb.rounds.length ? `${mb.rounds.length} ${mb.rounds.length === 1 ? 'round' : 'rounds'}` : '';
+  if (m.prNeeds) return { lead: `${who} needs you`, rest: compact([m.notMergedBack ? 'Not merged back' : m.pr && m.pr.needsYou ? m.pr.word : 'Watch stopped', rounds]) };
+  if (m.state === 'needs-you') return { lead: `${who} needs you`, rest: [] };
+  if (m.state === 'paused') return { lead: `${who} paused`, rest: compact([pauseWord(mb.run && mb.run.pauseReason, 'short')]) };
+  return m.state === 'failed' ? { lead: `${who} failed`, rest: [] } : null;
+}
+
+const questionText = (cur) => {
+  const q = (cur.run && cur.run.pendingQuestion) || {};
+  return String(q.text || q.title || (Array.isArray(q.questions) && q.questions[0] && (q.questions[0].question || q.questions[0].text)) || 'A question needs an answer');
+};
+
+export function groupRowLine(row, { time = '', at = () => '', now = Date.now() } = {}) {
+  const m = row.model;
+  if (row.archived) return { lead: 'Archived', rest: compact([time]) };
+  const runs = buildMembersOf(row);
+  const total = runs.length;
+  if (SETTLED.has(m.state)) {
+    const skipped = runs.filter((mb) => mb.skipped || mb.canceled).length;
+    const lead = skipped ? `${total - skipped} of ${total} runs done` : `${total} run${total === 1 ? '' : 's'} done`;
+    if (m.prUnknown) return { lead, rest: compact(['PR status unknown', time]) };
+    const counts = prCounts(row);
+    const prs = m.state === 'merged' ? counts.merged || (counts.open ? 0 : m.prCount || 0) : counts.open || (counts.merged ? 0 : m.prCount || 0);
+    if (m.state === 'ready') return { lead, rest: compact([doneStatusWord('ready'), time]) };
+    const n = groupPrNumber(row);
+    const word = m.state === 'merged' ? 'merged' : 'in review';
+    const pr = prs >= 2 ? `${prs} PRs ${word}` : m.state === 'merged' ? 'Merged' : n != null ? `PR #${n} in review` : 'PR in review';
+    return { lead, rest: compact([pr, m.state === 'merged' ? time : '']) };
+  }
+  const stop = row.stop;
+  if (stop && isGrowStop(stop)) return { lead: sequenceStopHead(stop), rest: compact([time]) };
+  const { headline, sub } = groupHeadline(row);
+  if (headline === 'Planning stopped') return { lead: headline, rest: compact([time]) };
+  if (m.opening) return { lead: headline, rest: compact([sub, time]) };
+  if (m.noShip) return { lead: headline, rest: compact([time]) };
+  const cur = currentOf(row);
+  if (headline === 'Planning') {
+    const plan = members(row).find((mb) => mb.plans);
+    const ps = plan && plan.model && plan.model.state;
+    const said = { 'needs-you': 'needs you', paused: 'paused', failed: 'failed' }[ps];
+    if (said) {
+      const r = plan.run || {};
+      return { lead: `The planning run ${said}`, rest: ps === 'failed' ? compact([time]) : ps === 'paused' ? compact([pauseWord(r.pauseReason, 'short')]) : [] };
+    }
+    return { lead: 'Planning', rest: compact([plan && plan.title ? String(plan.title) : sub]) };
+  }
+  const k = runs.indexOf(cur) + 1;
+  const waits = sub && sub !== 'the last run' ? sub : '';
+  if (stop && cur && stop.position === cur.position) return { lead: headline, rest: compact([waits, time]) };
+  const needs = row.needs ? needsLine(row) : null;
+  if (needs) return needs;
+  switch (cur.model.state) {
+    case 'needs-you': return { lead: headline, rest: compact([questionText(cur)]) };
+    case 'failed': case 'stopped': return { lead: headline, rest: compact([waits, time]) };
+    case 'paused': {
+      const r = cur.run || {};
+      const toCome = (word, iso) => { const t = new Date(iso).getTime() > now ? at(iso) : ''; return t && `, ${word} ${t}`; };
+      if (r.pauseReason === 'usage_limit') return { lead: headline, rest: [`usage limit${toCome('resumes', cur.resumesAt) || toCome('resets', r.limitResetAt)}`] };
+      return { lead: headline, rest: compact([pauseRest(r.pauseReason)]) };
+    }
+    case 'starting': case 'waiting': return { lead: headline, rest: compact([sub]) };
+    default: {
+      const rd = cur.model.state === 'working' ? cur.model.round : null;
+      if (rd) return { lead: `Run ${k} of ${total}`, rest: compact([`Round ${rd.n}`, rd.by === 'watch' || rd.by === 'resolve' ? String(rd.request || '') : '']) };
+      return { lead: `Run ${k} of ${total}`, rest: compact([cur.title ? String(cur.title) : '']) };
+    }
+  }
+}

@@ -43,7 +43,9 @@ plugins** and **Needs attention**. Each chip shows how many rows it matches.
   repository cannot put one ([models.md](models.md)). On Claude, worca names the rest in
   `disabledMcpjsonServers` of the settings it passes at each spawn, because Claude Code started in
   `-p` would otherwise start every one of them. **Approve** names a server in the project's untracked
-  `.claude/settings.local.json`; when git tracks that file, approve it in `~/.claude/settings.json`.
+  `.claude/settings.local.json`; when git tracks that file, approve it in `~/.claude/settings.json`. Where
+  agents run as another user (a hosted Worca), Approve refuses a `.claude` or a settings file that is a link out
+  of the project, and names the file.
 - On Claude, a pipeline agent loads only the run's own servers (its sets, the project's `.mcp.json` and
   local scope), not those of your `~/.claude.json`, your Claude Code plugins or your claude.ai connectors:
   their tool definitions would ride every call of every agent. An agent still loads all of them when its
@@ -152,9 +154,9 @@ taken too it is skipped). In a pipeline, a deny rule on `mcp__linear__…` reach
 
 - **Pipelines:** every agent of a run gets the servers of the sets its project (or, for a workspace,
   its members) resolves to, plus its policy's Team set (for a workspace run, the workspace policy's
-  only). New Pipeline › Advanced › **Sets**
+  only). New run › Advanced › **Sets**
   lets you switch memberships off for one run (schedules keep the choice); skipped memberships show
-  their reason. Workspace scans and memory defragment runs get none. A workspace attaches no sets of its
+  their reason. Workspace scans and Hindsight scans get none. A workspace attaches no sets of its
   own: its Overview lists what its runs get, each row with the member project that brings it.
 - **Chat:** General plus the sets of every project in play; the chat's project or workspace (a
   workspace brings its members) and **every project the chat has a worktree on**; and the Team set of
@@ -216,7 +218,7 @@ The chat reads the registry and prepares changes to Manual servers; it never wri
   reason for the others). For each set it gives whether the server is enabled there and each
   secret's state: `set`, `not set`, or the `$MCP_…` variable it reads. No secret value is ever
   returned. A literal that looks like a token, or that sits under a secret-named env or header name,
-  shows as `••••`.
+  shows as `••••#1f3a9c20`: a mark with a tag that says which value it hides.
 - **Scope** in worca means a server's origin (Manual, a plugin, Team) and the sets it is in, as
   `list_mcp_servers` returns them. A server reaches chats and runs only as an enabled member of a set
   (General, or a set assigned to a project).
@@ -224,9 +226,10 @@ The chat reads the registry and prepares changes to Manual servers; it never wri
   returns a card that shows every command, argument, URL, env name and header name word for word,
   with the warnings and what applying does. The user clicks **Add**, **Save** or **Remove**, or
   **Decline**. Plugin and Team servers are read-only from chat: they change with their plugin or
-  their team's policy. An edit sends the whole new definition back, as `list_mcp_servers` returned it. A value it
-  shows as `••••` and sends back as `••••` keeps the stored value there; the card pins the stored
-  definition by a digest, so it never carries a stored value the chat cannot see.
+  their team's policy. An edit sends the whole new definition back, as `list_mcp_servers` returned it. A hidden value
+  whose mark comes back with its tag keeps the stored value: an env, a header, the command or the description in its own
+  place, an argument or a URL part anywhere in its list. A mark without its tag, or at another place, is refused. The card
+  pins the stored definition by a digest, so it never carries a stored value the chat cannot see.
 - **Apply saves the definition only.** An added server is in no set: turn it on in a set on
   Connectors › Sets. An edit re-tests the sets the server is in; a remove takes it out of every set
   with its values, secrets and test results.
@@ -267,7 +270,7 @@ project files come from the chat's pinned project, or each member of its pinned 
 | Cursor | `~/.cursor/mcp.json` | `.cursor/mcp.json` | `mcpServers` (transport in `type` or `transport`) |
 | VS Code | `mcp.json` in the user profile folder (`~/Library/Application Support/Code/User`, `%APPDATA%\Code\User`, `~/.config/Code/User`) | `.vscode/mcp.json` (comments allowed) | `servers` |
 | Codex | `~/.codex/config.toml` (or `$CODEX_HOME`) | `.codex/config.toml` | `[mcp_servers.<name>]` |
-| Gemini CLI | `~/.gemini/settings.json` | `.gemini/settings.json` | `mcpServers` (`httpUrl` is HTTP, `url` is SSE) |
+| Antigravity (AGY) | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` | `mcpServers` (`url` is Streamable HTTP) |
 
 Each server shows its tool, source file, name, transport, and command and arguments or URL. It also shows
 whether worca already has it (the same name and the same command or URL), and why it cannot be imported, if it
@@ -291,7 +294,7 @@ you apply it. The chat lists at most 100 servers and says how many more there ar
 These file facts were not confirmed against each tool's documentation, so treat them as best effort: VS Code's
 user-profile `mcp.json` with root `servers`, Codex `bearer_token_env_var` and `env_http_headers`, and Codex
 reading a project `.codex/config.toml`. A wrong guess lists nothing for that file; it never fails. For the
-JSONC files (VS Code, Gemini CLI) the line and column of a parse error are approximate, because comments are
+JSONC files (VS Code, Antigravity) the line and column of a parse error are approximate, because comments are
 stripped before parsing.
 
 #### From the Servers view

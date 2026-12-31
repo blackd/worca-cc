@@ -1,0 +1,57 @@
+import { isReleaseVersion } from '../../../src/shared/release-version.mjs';
+import { icon } from '../icons.mjs';
+import { h as make } from '../dom.mjs';
+
+const SOURCE = (h) => (h && h.from === 'tag' ? `Last tag ${h.lastTag} + minor`
+  : h && h.from === 'package' ? `From package.json ${h.packageVersion}`
+    : 'No tag or package.json version: type one');
+
+export function renderReleaseRow(doc, hint = null) {
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
+  const el = h('div', 'release-row');
+  el.setAttribute('data-release-row', '');
+  let cur = hint; let open = false; let editing = false; let version = null;
+  const err = h('div', 'release-row-err'); err.setAttribute('aria-live', 'polite');
+  const input = h('input', 'release-row-input'); input.type = 'text'; input.placeholder = 'v1.0.0';
+  input.setAttribute('aria-label', 'Release version');
+  const commit = () => {
+    const v = input.value.trim();
+    if (!isReleaseVersion(v)) { err.textContent = 'Use a version like v1.12.0'; return false; }
+    version = v; editing = false; err.textContent = ''; paint(); return true;
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+  input.addEventListener('blur', () => { if (editing && input.value.trim()) commit(); });
+  function paint() {
+    el.replaceChildren();
+    if (!open) {
+      const add = h('button', 'btn btn-sm btn-quiet release-row-add'); add.type = 'button';
+      add.append(icon(doc, 'plus', 12), 'Add a release');
+      add.addEventListener('click', () => { open = true; version = cur && cur.version ? cur.version : null; editing = !version; paint(); if (editing) input.focus(); });
+      el.appendChild(add);
+      return;
+    }
+    const line = h('div', 'release-row-line');
+    if (editing) {
+      input.value = version || '';
+      line.append(h('span', null, 'Release '), input, h('span', null, ' · draft after merge'));
+    } else {
+      const edit = h('button', 'release-row-edit', 'Edit'); edit.type = 'button';
+      edit.addEventListener('click', () => { editing = true; paint(); input.focus(); });
+      line.append(h('span', 'release-row-text', `Release ${version} · draft after merge · `), edit);
+    }
+    el.append(line, h('div', 'release-row-source', SOURCE(cur)), err);
+  }
+  paint();
+  return {
+    el,
+    setHint(next) { if (!open) { cur = next || null; } },
+    added: () => open,
+    check() {
+      if (!open) return { ok: true, value: null };
+      if (editing && !commit()) return { ok: false };
+      if (version) return { ok: true, value: { version } };
+      err.textContent = 'Use a version like v1.12.0';
+      return { ok: false };
+    },
+  };
+}
