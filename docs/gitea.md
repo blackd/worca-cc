@@ -162,6 +162,7 @@ the sources it reads:
 | A "changes requested" review | A review with **Request changes** that is not dismissed, one per reviewer |
 | Reply on the thread | Gitea: a new review with one comment on the same file and line. Forgejo: a comment added to the reviewer's review. |
 
-**Poll budget.** The watcher polls each watched pull request every minute, about 5 requests a poll.
+**Poll budget.** The watcher polls each watched pull request every minute, about 5 requests a poll, plus one
+for each review that has inline comments.
 Gitea and Forgejo have no API rate limit by default; a 429 from a reverse proxy pauses every watch,
 on every host, for a minute.

@@ -1,13 +1,16 @@
 import { giteaApiOrigin, giteaPrUrl, parseGiteaPrUrl } from '../../shared/gitea-remote.mjs';
 import { sameRepo } from '../forge.mjs';
 import { notIdentified } from '../gitea-hosts.mjs';
+import { readLimitKey, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { redactLastLines } from '../ask/redact.mjs';
+import { createRestClient, fail, lookupFailure, optional, watchFailure } from './rest.mjs';
 
-export const FAMILY_TIMEOUT_MS = 20_000;
 const PAGE = 50;
 const LOG_LINES = 200;
 const SHA_RE = /^[0-9a-f]{7,64}$/i;
 const WIP_RE = /^\s*(?:WIP:|\[WIP\])\s*/i;
-const STATUS_STATE = { success: 'SUCCESS', failure: 'FAILURE', error: 'ERROR', pending: 'PENDING', warning: 'SUCCESS' };
+const STATUS_STATE = { success: 'SUCCESS', failure: 'FAILURE', error: 'ERROR', pending: 'PENDING', warning: 'SUCCESS', skipped: 'SKIPPED' };
+const GREEN = new Set(['SUCCESS', 'SKIPPED']);
 const RUN_URL_RE = /\/actions\/runs\/(\d+)\/jobs\/(\d+)(?:[/?#]|$)/;
 const NO_USER = '(unknown user)';
 const NO_BASE = Object.freeze({ failing: [], passing: [], pending: [], settled: true });
@@ -24,12 +27,11 @@ export const FLAVOUR = Object.freeze({
 export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configured, configureHint, tokenName, identified = () => true }) {
   let _fetch = (...a) => globalThis.fetch(...a);
   const _testing = {
-    setFetch(fn) { _fetch = typeof fn === 'function' ? fn : (...a) => globalThis.fetch(...a); },
-    reset() { _fetch = (...a) => globalThis.fetch(...a); },
+    setFetch(fn) { _fetch = typeof fn === 'function' ? fn : (...a) => globalThis.fetch(...a); if (typeof fn === 'function') limitsTesting.suspendUnlessDir(); },
+    reset() { _fetch = (...a) => globalThis.fetch(...a); limitsTesting.resume(); },
     apiFetch: (...a) => apiFetch(...a),
   };
 
-  const fail = (kind, message, extra = {}) => Object.assign(new Error(message), { kind, ...extra });
   const parse = (url, env) => parseGiteaPrUrl(url, hosts(env));
   const isHost = (r, env) => !!r?.host && hosts(env).includes(String(r.host).toLowerCase());
   const repoApi = (r) => `${giteaApiOrigin(r.host)}/repos/${enc(r.owner)}/${enc(r.repo)}`;
@@ -43,35 +45,23 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
     state: stateOf(pr), url: giteaPrUrl(coords, pr?.number), number: Number.isInteger(pr?.number) ? pr.number : null,
     isDraft: pr?.draft === true, mergeable: stateOf(pr) === 'OPEN' ? mergeableOf(pr) : 'UNKNOWN',
   });
-  const watchFailure = (e) => ({ ok: false, class: e?.status === 429 ? 'rate-limit' : e?.kind === 'auth' ? 'auth' : 'failed',
-    error: e?.message || String(e) });
-  const optional = (promise, fallback) => promise.catch((e) => { if (e?.status === 429) throw e; return fallback; });
 
-  async function apiFetch(role, host, url, { method = 'GET', body, env = process.env, text = false, timeoutMs = FAMILY_TIMEOUT_MS } = {}) {
-    if (!hosts(env).includes(String(host).toLowerCase())) throw fail('failed', `${host} is not a ${label} host worca knows`);
+  const clientFor = (host) => createRestClient({
+    label: `${label} ${host}`,
+    noCredential: `no ${label} credential for ${host}: ${configureHint}`,
+    check: (url) => { if (!String(url).startsWith(`${giteaApiOrigin(host)}/`)) throw fail('failed', `not a ${label} API URL on ${host}`); },
+    limitKey: () => readLimitKey(host),
+    headers: ({ auth, text, body }) => ({ accept: text ? '*/*' : 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...auth }),
+    send: async (url, init) => ({ res: await _fetch(url, { ...init, redirect: 'error' }), at: url }),
+    refusal: (status) => (status === 401 ? `${label} ${host} refused the token (expired, revoked, or missing a scope)` : null),
+    errorText: (status, json) => `${label} ${status}${typeof json?.message === 'string' && json.message ? `: ${json.message}` : ''}`,
+  });
+
+  async function apiFetch(role, host, url, { env = process.env, ...options } = {}) {
+    const name = String(host).toLowerCase();
+    if (!hosts(env).includes(name)) throw fail('failed', `${host} is not a ${label} host worca knows`);
     if (!identified(host)) throw fail('failed', notIdentified(host));
-    const auth = authHeader(role, host, env);
-    if (!auth) throw fail('auth', `no ${label} credential for ${host}: ${configureHint}`);
-    if (!String(url).startsWith(`${giteaApiOrigin(host)}/`)) throw fail('failed', `not a ${label} API URL on ${host}`);
-    let res;
-    try {
-      res = await _fetch(url, {
-        method, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-        headers: { accept: text ? '*/*' : 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...auth },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-    } catch (e) {
-      throw fail(e?.name === 'TimeoutError' ? 'timeout' : 'network', `${label} ${host} unreachable: ${e?.message || e}`);
-    }
-    if (res.status === 401) throw fail('auth', `${label} ${host} refused the token (expired, revoked, or missing a scope)`, { status: 401 });
-    if (text && res.ok) return { status: res.status, text: String(await res.text()), headers: res.headers };
-    let json = null;
-    if (res.status !== 204) { try { json = await res.json(); } catch { json = null; } }
-    if (!res.ok) {
-      const msg = typeof json?.message === 'string' ? json.message : '';
-      throw fail(res.status === 403 ? 'auth' : 'failed', `${label} ${res.status}${msg ? `: ${msg}` : ''}`, { status: res.status, body: json });
-    }
-    return { status: res.status, json, headers: res.headers };
+    return clientFor(name).request(url, { ...options, env, auth: authHeader(role, host, env) });
   }
 
   async function listAll(host, url, { env, maxPages = 10, key = null } = {}) {
@@ -132,6 +122,7 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
       if (!Number.isInteger(json?.number)) return { ok: false, kind: 'failed', error: `${label} answered without a pull request number` };
       return { ok: true, url: giteaPrUrl(baseRepo, json.number), number: json.number, existed: false };
     } catch (e) {
+      // Why: The lookup by branch pair can answer 404 for a pair that has an open PR.
       if (e.status === 409) {
         const found = await prsByHead(baseRepo, head, env, 4).then(({ prs }) => prs.find((x) => stateOf(x) === 'OPEN' && x.base?.ref === base)).catch(() => null);
         if (found) return { ok: true, url: giteaPrUrl(baseRepo, found.number), number: found.number, existed: true };
@@ -140,24 +131,25 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
     }
   }
 
-  async function viewPr({ prUrl, env = process.env }) {
+  async function viewPr({ prUrl, env = process.env, strict = false }) {
     const p = parse(prUrl, env);
     if (!p) return null;
     try {
       const { json } = await apiFetch('read', p.host, prApi(p), { env });
       const pr = toPr(p, json);
-      return pr.state && pr.number != null ? pr : null;
-    } catch { return null; }
+      if (!pr.state || pr.number == null) throw fail('failed', `malformed ${label} pull request`);
+      return pr;
+    } catch (e) { return lookupFailure(e, strict); }
   }
 
-  async function findPrForBranch({ head, baseRepo, includeClosed = false, env = process.env }) {
+  async function findPrForBranch({ head, baseRepo, includeClosed = false, env = process.env, strict = false }) {
     if (!head || !isHost(baseRepo, env) || !baseRepo.owner || !baseRepo.repo) return null;
     try {
       const { prs } = await prsByHead(baseRepo, head, env, 4);
       const pick = (state) => prs.find((x) => stateOf(x) === state);
       const hit = pick('OPEN') || pick('MERGED') || (includeClosed && pick('CLOSED')) || null;
       return hit ? toPr(baseRepo, hit) : null;
-    } catch { return null; }
+    } catch (e) { return lookupFailure(e, strict); }
   }
 
   async function listPullRequestsForBranches(coords, branches, { maxPages = 5, env = process.env } = {}) {
@@ -227,7 +219,7 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
       if (n != null) {
         return { type: 'check', databaseId: n, name: s.context, isRequired: false, runId: null,
           status: state === 'PENDING' ? 'IN_PROGRESS' : 'COMPLETED',
-          conclusion: state === 'PENDING' ? null : state === 'SUCCESS' ? 'SUCCESS' : 'FAILURE', detailsUrl: s.target_url };
+          conclusion: state === 'PENDING' ? null : GREEN.has(state) ? state : 'FAILURE', detailsUrl: s.target_url };
       }
       return { type: 'status', context: s.context, state, targetUrl: s.target_url || null, isRequired: false, headSha };
     });
@@ -239,7 +231,7 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
     if (baseSha) {
       for (const s of await optional(statusesAt(p, baseSha, env), [])) {
         const st = STATUS_STATE[s.status] || 'PENDING';
-        sets[st === 'PENDING' ? 'pending' : st === 'SUCCESS' ? 'passing' : 'failing'].add(s.context);
+        sets[st === 'PENDING' ? 'pending' : GREEN.has(st) ? 'passing' : 'failing'].add(s.context);
       }
     }
     return { failing: [...sets.failing], passing: [...sets.passing], pending: [...sets.pending], settled: sets.pending.size === 0 };
@@ -296,6 +288,7 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
     return [...by.values()];
   };
 
+  // Why: Anyone can comment on a public repository, and a trusted comment starts a run.
   async function writersOf(p, env) {
     const { json } = await optional(apiFetch('read', p.host, `${repoApi(p)}/assignees`, { env }), { json: [] });
     return (Array.isArray(json) ? json : []).map((u) => u?.login).filter(Boolean);
@@ -350,7 +343,7 @@ export function makeFamilyPr({ forge, label, flavour, hosts, authHeader, configu
         const detail = Array.isArray(j.steps) ? j : (await apiFetch('read', p.host, `${repoApi(p)}/actions/jobs/${j.id}`, { env })).json;
         const step = (Array.isArray(detail?.steps) ? detail.steps : []).find((s) => flavour.stepFailed(s));
         const { text } = await apiFetch('read', p.host, `${repoApi(p)}/actions/jobs/${j.id}/logs`, { env, text: true });
-        parts.push([`## ${j.name || 'Job'}${step?.name ? ` › ${step.name}` : ''}`, text.split(/\r?\n/).slice(-LOG_LINES).join('\n')].filter(Boolean).join('\n'));
+        parts.push([`## ${j.name || 'Job'}${step?.name ? ` › ${step.name}` : ''}`, redactLastLines(text.split(/\r?\n/), LOG_LINES).join('\n')].filter(Boolean).join('\n'));
       }
       return { ok: true, text: parts.join('\n\n') };
     } catch (e) { return watchFailure(e); }

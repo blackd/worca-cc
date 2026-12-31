@@ -302,6 +302,7 @@ export function syncForgesEnv(dir, { env = process.env } = {}) {
   const file = join(dir, 'forges.env');
   const names = [...new Set([...Object.keys(env || {}), ...envKeys(dir)])].filter((k) => PER_HOST_TOKEN_KEY.test(k)).sort();
   const all = names.map((k) => [k, composeValue(k, { env, envFile: (key) => readEnvValue(dir, key) })]).filter(([, v]) => v);
+  // Why: Single quotes keep Compose from reading # or ${ in a token, so a value with one is left out.
   const pairs = all.filter(([, v]) => !/[\r\n']/.test(v));
   const skipped = all.filter(([, v]) => /[\r\n']/.test(v)).map(([k]) => k);
   const body = existsSync(file) ? readFileSync(file, 'utf8') : null;
